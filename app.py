@@ -18,7 +18,7 @@ ADMIN_PHONE_NUMBER = os.getenv("ADMIN_PHONE_NUMBER", "22384921279")
 
 # --- GEMINI ---
 genai.configure(api_key=GEMINI_API_KEY)
-model = genai.GenerativeModel("gemini-1.5-flash")
+model = genai.GenerativeModel("gemini-3.5-flash lite")
 
 # --- MEMOIRE LONGUE AVEC MONGO ---
 MONGO_URI = os.getenv("MONGO_URI", "")
