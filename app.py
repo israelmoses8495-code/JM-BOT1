@@ -87,7 +87,17 @@ def envoyer_message_client(numero_client, texte):
     }
     r = requests.post(url, headers=headers, json=payload)
     print("Envoi:", r.status_code, r.text)
-    return r
+
+def envoyer_boutons_verts(numero_client, texte, boutons):
+     url = f"https://graph.facebook.com/v21.0/{PHONE_NUMBER_ID}/messages"
+     headers = {"Authorization": f"Bearer {WHATSAPP_TOKEN}", "Content-Type": "application/json"}
+     liste = []
+     for i, b in enumerate(boutons[:3]):
+        liste.append({"type": "reply", "reply": {"id": f"btn_{i}", "title": b[:20]}})
+     payload = {"messaging_product": "whatsapp", "to": numero_client, "type": "interactive", "interactive": {"type": "button", "body": {"text": texte}, "action": {"buttons": liste}}}
+     r = requests.post(url, headers=headers, json=payload)
+     print("Envoi boutons:", r.status_code, r.text)
+     return r
 
 @app.route("/", methods=["GET"])
 def accueil():
@@ -350,18 +360,22 @@ Réponds en suivant ton parcours, dans l'ordre. Court, 3 lignes max, 1 seule que
                 print(f"Erreur Gemini: {e}")
                 reponse = "Désolé, petit souci, tu peux répéter ?"
 
-            # Envoie la réponse
+                 # Envoie la réponse
+        if "__BOUTONS__" in reponse:
+            partie = reponse.replace("__BOUTONS__", "")
+            morceaux = [m.strip() for m in partie.split("|") if m.strip()]
+            envoyer_boutons_verts(numero_client, morceaux)
+        else:
             envoyer_message_client(numero_client, reponse)
 
-            # --- SAUVEGARDE DANS MONGO ---
-            historique.append(f"Cliente: {texte}")
-            historique.append(f"Bot: {reponse}")
-            save_prospect(numero_client, {"historique": historique[-20:], "dernier_message": texte})
-            return jsonify({"status": "ok"}), 200
-
+        # --- SAUVEGARDE DANS MONGO ---
+        historique.append(f"Cliente: {texte}")
+        historique.append(f"Bot: {reponse}")
+        save_prospect(numero_client, {"historique": historique[-20:]})
+        return jsonify({"status": "ok"}), 200
     except Exception as e:
         print(f"Erreur: {e}")
         return jsonify({"status": "ok"}), 200
 
-if __name__ =="__main__":
+if __name__ == "__main__":
     app.run(host="0.0.0.0", port=10000)
