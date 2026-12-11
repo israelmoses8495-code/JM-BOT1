@@ -18,7 +18,7 @@ ADMIN_PHONE_NUMBER = os.getenv("ADMIN_PHONE_NUMBER", "22384921279")
 
 # --- GEMINI ---
 genai.configure(api_key=GEMINI_API_KEY)
-model = genai.GenerativeModel("gemini-3.5-flash lite")
+model = genai.GenerativeModel("gemini-3.5-flash-lite")
 
 # --- MEMOIRE LONGUE AVEC MONGO ---
 MONGO_URI = os.getenv("MONGO_URI", "")
@@ -92,6 +92,17 @@ def verifier():
 @app.route("/webhook", methods=["POST"])
 def recevoir():
     data = request.get_json()
+    # --- ANTI-BOUCLE : On commence ici ---
+    try:
+        entry_check = data["entry"][0]["changes"][0]["value"]
+        # Si c'est un statut "sent / lu", pas un vrai message, on s'arrête et on dit OK
+        if "statuses" in entry_check:
+            return "OK", 200
+        if "messages" not in entry_check:
+            return "OK", 200
+    except:
+        return "OK", 200
+    # --- Fin anti-boucle, ton code normal continue en dessous ---
     print(data)
     try:
         entry = data["entry"][0]["changes"][0]["value"]
