@@ -7,6 +7,19 @@ import requests
 import google.generativeai as genai
 from pymongo import MongoClient
 from datetime import datetime, timedelta
+# --- GEMINI AVEC 1 SEULE CLE ---
+import google.generativeai as genai
+
+def generer_avec_rotation(prompt_texte):
+    cle = os.getenv("GEMINI_API_KEY")
+    try:
+        genai.configure(api_key=cle)
+        model = genai.GenerativeModel("gemini-2.5-flash-lite")
+        reponse = model.generate_content(prompt_texte)
+        return reponse.text
+    except Exception as e:
+        print(f"Erreur Gemini : {e}")
+        return "Désolé, petit souci, tu peux répéter ?"
 
 app = Flask(__name__)
 
@@ -164,7 +177,7 @@ Le Boss te dit : "{texte}"
 Réponds comme son assistant, court, direct, en français simple.
 Si tu ne sais pas, dis que tu vas vérifier.
 """
-                        reponse_boss = model.generate_content(prompt_boss).text
+                        reponse_boss = generer_avec_rotation(prompt_boss)
                     except Exception as e:
                         reponse_boss = "👑 Boss, je t'ai bien entendu, je vérifie et je te réponds."
 
@@ -196,7 +209,7 @@ Réponds juste sur 2 lignes :
 Ligne 1 : IMPORTANT ou PAS IMPORTANT
 Ligne 2 : Pourquoi en 1 phrase courte.
 """
-                reponse_detection = model.generate_content(prompt_detection).text.strip()
+                reponse_detection = generer_avec_rotation(prompt_detection).strip()
                 print(f"Détection : {reponse_detection}")
                 if "IMPORTANT" in reponse_detection.upper() and "PAS IMPORTANT" not in reponse_detection.upper():
                     est_important = True
@@ -349,7 +362,7 @@ Réponds en suivant ton parcours, dans l'ordre. Court, 3 lignes max, 1 seule que
             """
 
             try:
-                reponse = model.generate_content(prompt).text
+                reponse_detection = generer_avec_rotation(prompt_detection).strip()
             except Exception as e:
                 print(f"Erreur Gemini: {e}")
                 reponse = "Désolé, petit souci, tu peux répéter ?"
