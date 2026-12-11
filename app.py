@@ -29,10 +29,6 @@ PHONE_NUMBER_ID = os.environ.get("PHONE_NUMBER_ID")
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY")
 ADMIN_PHONE_NUMBER = os.getenv("ADMIN_PHONE_NUMBER", "22384921279")
 
-# --- GEMINI ---
-genai.configure(api_key=GEMINI_API_KEY)
-model = genai.GenerativeModel("gemini-3.5-flash-lite")
-
 # --- MEMOIRE LONGUE AVEC MONGO ---
 MONGO_URI = os.getenv("MONGO_URI", "")
 mongo_client = None
@@ -362,7 +358,7 @@ Réponds en suivant ton parcours, dans l'ordre. Court, 3 lignes max, 1 seule que
             """
 
             try:
-                reponse_detection = generer_avec_rotation(prompt_detection).strip()
+                reponse= generer_avec_rotation(prompt).strip()
             except Exception as e:
                 print(f"Erreur Gemini: {e}")
                 reponse = "Désolé, petit souci, tu peux répéter ?"
