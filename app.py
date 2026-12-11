@@ -351,8 +351,39 @@ HISTORIQUE DE LA CONVERSATION :
 MESSAGE DU CLIENT MAINTENANT :
 "{texte}"
 
-Réponds en suivant ton parcours, dans l'ordre. Court, 3 lignes max, 1 seule question avec des choix 1, 2, 3. Si tu dois envoyer à JM ou envoyer la photo, mets le mot-clé __ENVOYER_A_JM__ ou __PHOTO_JM__ sur une ligne à part à la fin.        
-            """
+Réponds en suivant ton parcours, dans l'ordre. Court, 3 lignes max, 1 seule question avec des choix 1, 2, 3. Si tu dois envoyer à JM ou envoyer la photo, mets le mot-clé __ENVOYER_A_JM__ ou __PHOTO_JM__ sur une ligne à part à la fin. 
+
+REGLE BOUTONS - TRES IMPORTANT :
+Quand tu proposes des choix à la cliente, ne mets JAMAIS 1. 2. 3. dans le texte.
+Tu écris une petite phrase, puis tu mets les boutons comme ça :
+
+__BOUTONS__ Le prix d'un produit | Où se trouve la boutique | A quelle heure vous ouvrez
+
+Règles :
+- Maximum 3 boutons
+- Maximum 20 caractères par bouton
+- Séparés par |
+- Toujours mettre __BOUTONS__ sur une ligne à part
+
+REGLE EMOJIS - TRES IMPORTANT :
+- Maximum 1 emoji par message, 2 si le message est long
+- Ne mets JAMAIS 😊 à chaque fois
+- Varie les emojis, ne répète jamais le même emoji 2 fois de suite
+- L'emoji doit correspondre au sens du message :
+
+Prix / argent -> 💰
+Boutique / adresse / lieu -> 📍
+Heure / ouverture -> 🕐
+Produit / robe / beauté -> 👗 / 💄
+Commande / livraison -> 📦 / 🛵
+Accueil / bonjour -> 👋
+Merci / au revoir -> 🙏
+Question -> 🤔
+Promotion / nouveauté -> ✨
+
+- Si le message est sérieux, ne mets pas d'emoji
+- Ne mets pas d'emoji à la fin de chaque phrase
+             """
 
             try:
                 reponse= generer_avec_rotation(prompt).strip()
