@@ -14,7 +14,7 @@ def generer_avec_rotation(prompt_texte):
     cle = os.getenv("GEMINI_API_KEY")
     try:
         genai.configure(api_key=cle)
-        model = genai.GenerativeModel("gemini-2.5-flash")
+        model = genai.GenerativeModel("gemini-3.5-flash-lite")
         reponse = model.generate_content(prompt_texte)
         return reponse.text
     except Exception as e:
