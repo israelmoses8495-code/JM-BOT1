@@ -131,16 +131,16 @@ def recevoir():
             historique = []
             reponse = ""
             # --- LIRE AUSSI LES CLICS SUR LES BOUTONS VERTS ---
-        texte = ""
-        if "text" in msg:
-            texte = msg["text"].get("body", "")
-        elif "interactive" in msg:
-            try:
-                texte = msg["interactive"]["button_reply"]["title"]
-                print(f"Bouton cliqué : {texte}")
-            except:
-                texte = ""
-                print(f"TEXTE RECU: {texte} | NUMERO: {numero_client}")
+            texte = ""
+            if "text" in msg:
+                texte = msg["text"].get("body", "")
+            elif "interactive" in msg:
+                try:
+                    texte = msg["interactive"]["button_reply"]["title"]
+                    print(f"Bouton cliqué : {texte}")
+                except:
+                    texte = ""
+            print(f"TEXTE RECU: {texte} | NUMERO: {numero_client}")
             # --- PARTIE 1 : C'EST LE BOSS OU UN PATRON ? ---
             numero_nettoye = numero_client.replace("+", "").replace(" ", "")
             if numero_nettoye.endswith("84921279"):
