@@ -128,7 +128,16 @@ def recevoir():
         if "messages" in entry:
             msg = entry["messages"][0]
             numero_client = msg["from"]
-            texte = msg["text"]["body"]
+            # --- LIRE AUSSI LES CLICS SUR LES BOUTONS VERTS ---
+        texte = ""
+        if "text" in msg:
+            texte = msg["text"].get("body", "")
+        elif "interactive" in msg:
+            try:
+                texte = msg["interactive"]["button_reply"]["title"]
+                print(f"Bouton cliqué : {texte}")
+            except:
+                texte = ""
             # --- PARTIE 1 : C'EST LE BOSS OU UN PATRON ? ---
             numero_nettoye = numero_client.replace("+", "").replace(" ", "")
             if numero_nettoye.endswith("84921279"):
@@ -174,14 +183,46 @@ def recevoir():
                     except Exception as e:
                         reponse_boss = f"👑 Boss, erreur liste : {e}"
 
+# Commande 2B : Quoi de neuf - Ce que les clients ont dit
+                elif "quoi de neuf" in texte_bas or "infos clientes" in texte_bas or "nouveau" in texte_bas:
+                    try:
+                        if prospects_collection is None:
+                            reponse_boss = "Boss, Mongo n'est pas connecté."
+                        else:
+                            derniers = list(prospects_collection.find().sort("created_at", -1).limit(5))
+                            if not derniers:
+                                reponse_boss = "Boss, pour le moment il n'y a rien de nouveau."
+                            else:
+                                reponse_boss = "Boss, voici quoi de neuf :\n\n"
+                                for p in derniers:
+                                    nom = p.get("nom", "Sans nom")
+                                    phone = p.get("phone", "Sans numéro")
+                                    hist = p.get("historique", [])
+                                    dernier_msg = hist[-1] if hist else "Pas de message"
+                                    reponse_boss += f"- {nom} ({phone}) a dit : {dernier_msg}\n"
+                        envoyer_message_client(numero_client, reponse_boss)
+                        return "OK", 200
+                    except Exception as e:
+                        print(f"Erreur quoi de neuf : {e}")
                 # Commande 3 : Sinon, on laisse Gemini répondre comme un assistant du Boss
                 else:
                     try:
                         prompt_boss = f"""
-Tu es JM BOT1, l'assistant personnel du fondateur de JM Bot Services.
+Tu es JM BOT, l'assistant personnel du fondateur de JM Bot Services.
+Tu es une vraie IA libre, comme Meta AI, comme ChatGPT et tu parles avec des emojis.
+
 Le Boss te dit : "{texte}"
-Réponds comme son assistant, court, direct, en français simple.
-Si tu ne sais pas, dis que tu vas vérifier.
+
+Règles pour le BOSS :
+- Tu réponds à TOUT, tu ne dis jamais "je vais vérifier" ou "je ne peux pas"
+- Tu parles fluidement, en français simple
+- Quand il demande des idées pour l'entreprise, tu donnes BEAUCOUP d'idées : 8 à 10 idées minimum, avec des exemples concrets, prix, texte pour WhatsApp, idées de pub
+- Tu peux donner des idées marketing, produits, contenu, prix, organisation, messages pour clientes
+- Tu proposes toujours une suite : "Tu veux que je te prépare le texte ?"
+- Pas de boutons, pas de parcours cliente, juste une vraie conversation
+- Pas de réponse courte et sèche, tu développes bien
+- Tu peux donner des conseils pour le site web, le QR Code, les réseaux sociaux, les publicités, les vidéos, les photos, les textes pour WhatsApp
+- tu obeis a ces commandes
 """
                         reponse_boss = generer_avec_rotation(prompt_boss)
                     except Exception as e:
@@ -195,44 +236,7 @@ Si tu ne sais pas, dis que tu vas vérifier.
                 historique = prospect["historique"][-10:]
             else:
                 historique = []
-                # --- PARTIE 2 : EST-CE QUE C'EST IMPORTANT POUR LE BOSS ? ---
-            # On demande à Gemini, pas à un code avec des mots fixes
-            # Comme ça, le patron n'est pas obligé de dire le même mot
-            est_important = False
-            raison_importance = ""
-            try:
-                prompt_detection = f"""
-Tu es le cerveau de JM BOT.
-Un patron vient de dire : "{texte}"
-Historique : {historique}
-
-Dis-moi, est-ce que c'est IMPORTANT pour le Boss (le fondateur de JM Bot Services) ?
-
-IMPORTANT = il veut payer, il veut commencer, il veut parler à un humain, il est fâché, il a un gros problème, il veut un devis.
-PAS IMPORTANT = il dit juste bonjour, il demande une info simple, il dit merci, il pose une petite question.
-
-Réponds juste sur 2 lignes :
-Ligne 1 : IMPORTANT ou PAS IMPORTANT
-Ligne 2 : Pourquoi en 1 phrase courte.
-"""
-                reponse_detection = generer_avec_rotation(prompt_detection).strip()
-                print(f"Détection : {reponse_detection}")
-                if "IMPORTANT" in reponse_detection.upper() and "PAS IMPORTANT" not in reponse_detection.upper():
-                    est_important = True
-                    raison_importance = reponse_detection
-            except Exception as e:
-                print(f"Erreur détection : {e}")
-                est_important = False
-
-            # Si c'est important, on envoie un pont au Boss, mais on ne bloque pas le patron
-            if est_important:
-                try:
-                    message_boss = f"⚠️ IMPORTANT - Nouveau message important\n\nPatron : {numero_client}\nIl a dit : {texte}\nRaison : {raison_importance}\n\nHistorique : {historique[-3:]}"
-                    envoyer_message_client(ADMIN_PHONE_NUMBER, message_boss)
-                    print("✅ Pont envoyé au Boss")
-                except Exception as e:
-                    print(f"Erreur envoi au Boss : {e}")
-
+                
             # --- PROMPT GEMINI ---
             prompt = f"""
 Tu es JM Bot, l'assistant officiel de JM Bot Services à Bamako.
@@ -392,13 +396,12 @@ Promotion / nouveauté -> ✨
                 reponse = "Désolé, petit souci, tu peux répéter ?"
 
                  # Envoie la réponse
-        if "__BOUTONS__" in reponse:
-            partie = reponse.replace("__BOUTONS__", "")
-            morceaux = [m.strip() for m in partie.split("|") if m.strip()]
-            envoyer_boutons_verts(numero_client, morceaux)
-        else:
+      # --- ON FORCE LES BOUTONS VERTS ---
             envoyer_message_client(numero_client, reponse)
-
+            try:
+                envoyer_boutons_verts(numero_client, "Choisis une option 👇", ["Voir les prix", "Commander", "Parler à JM"])
+            except Exception as e:
+                print(f"Erreur boutons : {e}")
         # --- SAUVEGARDE DANS MONGO ---
         historique.append(f"Cliente: {texte}")
         historique.append(f"Bot: {reponse}")
