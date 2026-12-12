@@ -129,6 +129,7 @@ def recevoir():
             msg = entry["messages"][0]
             numero_client = msg["from"]
             historique = []
+            reponse = ""
             # --- LIRE AUSSI LES CLICS SUR LES BOUTONS VERTS ---
         texte = ""
         if "text" in msg:
