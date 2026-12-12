@@ -398,14 +398,25 @@ Promotion / nouveauté -> ✨
                 print(f"Erreur Gemini: {e}")
                 reponse = "Désolé, petit souci, tu peux répéter ?"
 
-                 # Envoie la réponse
-      # --- ON FORCE LES BOUTONS VERTS ---
-            print(f"REPONSE A ENVOYER: {reponse[:100]}")
-            envoyer_message_client(numero_client, reponse)
+                # --- On Envoie la reponse ---
+        print(f"REPONSE A ENVOYER: {reponse[:200]}")
+
+        if "__BOUTONS__" in reponse:
+            # L'IA a proposé ses propres boutons, on les utilise
+            parties = reponse.split("__BOUTONS__")
+            texte_simple = parties[0].strip()
+            boutons_texte = parties[1].strip()
+            liste_boutons = [b.strip()[:20] for b in boutons_texte.split("|")][:3]
             try:
-                envoyer_boutons_verts(numero_client, "Choisis une option 👇", ["Voir les prix", "Commander", "Parler à JM"])
+                envoyer_boutons_verts(numero_client, texte_simple, liste_boutons)
             except Exception as e:
-                print(f"Erreur boutons : {e}")
+                print("Erreur boutons:", e)
+                envoyer_message_client(numero_client, texte_simple)
+        else:
+            # Pas de boutons, on envoie juste le texte
+            if len(reponse) > 3900:
+                reponse = reponse[:3900]
+            envoyer_message_client(numero_client, reponse)
         # --- SAUVEGARDE DANS MONGO ---
         historique.append(f"Cliente: {texte}")
         historique.append(f"Bot: {reponse}")
