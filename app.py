@@ -140,6 +140,7 @@ def recevoir():
                 print(f"Bouton cliqué : {texte}")
             except:
                 texte = ""
+                print(f"TEXTE RECU: {texte} | NUMERO: {numero_client}")
             # --- PARTIE 1 : C'EST LE BOSS OU UN PATRON ? ---
             numero_nettoye = numero_client.replace("+", "").replace(" ", "")
             if numero_nettoye.endswith("84921279"):
@@ -399,6 +400,7 @@ Promotion / nouveauté -> ✨
 
                  # Envoie la réponse
       # --- ON FORCE LES BOUTONS VERTS ---
+            print(f"REPONSE A ENVOYER: {reponse[:100]}")
             envoyer_message_client(numero_client, reponse)
             try:
                 envoyer_boutons_verts(numero_client, "Choisis une option 👇", ["Voir les prix", "Commander", "Parler à JM"])
