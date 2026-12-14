@@ -406,17 +406,17 @@ RAPPEL FINAL : Réponds court, 3 lignes max, en suivant ton parcours. Respecte l
             if len(reponse) > 3900:
                 reponse = reponse[:3900]
                 # --- ON FORCE LA SIGNATURE ICI, DANS LE TEXTE SIMPLE ---
-        if "Assistant IA" not in texte_simple:
-                texte_simple = texte_simple + "\n\nAssistant IA JM_Bot Services."
+        if "Assistant IA" not in reponse:
+                reponse = reponse + "\n\nAssistant IA JM_Bot Services."
                 envoyer_message_client(numero_client, reponse)
+                return
         # --- SAUVEGARDE DANS MONGO ---
         historique.append(f"Cliente: {texte}")
         historique.append(f"Bot: {reponse}")
         save_prospect(numero_client, {"historique": historique[-20:]})
-        return jsonify({"status": "ok"}), 200
     except Exception as e: 
         print(f"Erreur: {e}")
-        return jsonify({"status": "ok"}), 200
+        return
 
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=10000)
