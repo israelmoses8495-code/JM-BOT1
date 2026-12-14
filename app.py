@@ -384,10 +384,6 @@ RAPPEL FINAL : Réponds court, 3 lignes max, en suivant ton parcours. Respecte l
                 print(f"Erreur Gemini: {e}")
                 reponse = "Désolé, petit souci, tu peux répéter ?"
 
-                # --- ON FORCE LA SIGNATURE ---
-                SIGNATURE = "\n\nAssistant IA JM_Bot Services." 
-                if "Assistant IA" not in reponse:
-                        reponse = reponse + SIGNATURE
 
         print(f"REPONSE A ENVOYER: {reponse[:200]}")
 
@@ -395,6 +391,9 @@ RAPPEL FINAL : Réponds court, 3 lignes max, en suivant ton parcours. Respecte l
             # L'IA a proposé ses propres boutons, on les utilise
             parties = reponse.split("__BOUTONS__")
             texte_simple = parties[0].strip()
+            # --- ON FORCE LA SIGNATURE ICI, DANS LE TEXTE SIMPLE ---
+        if "Assistant IA" not in texte_simple:
+            texte_simple = texte_simple + "\n\nAssistant IA JM_Bot Services."
             boutons_texte = parties[1].strip()
             liste_boutons = [b.strip()[:20] for b in boutons_texte.split("|")][:3]
             try:
@@ -406,7 +405,10 @@ RAPPEL FINAL : Réponds court, 3 lignes max, en suivant ton parcours. Respecte l
             # Pas de boutons, on envoie juste le texte
             if len(reponse) > 3900:
                 reponse = reponse[:3900]
-            envoyer_message_client(numero_client, reponse)
+                # --- ON FORCE LA SIGNATURE ICI, DANS LE TEXTE SIMPLE ---
+        if "Assistant IA" not in texte_simple:
+                texte_simple = texte_simple + "\n\nAssistant IA JM_Bot Services."
+                envoyer_message_client(numero_client, reponse)
         # --- SAUVEGARDE DANS MONGO ---
         historique.append(f"Cliente: {texte}")
         historique.append(f"Bot: {reponse}")
