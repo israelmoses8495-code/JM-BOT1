@@ -4,6 +4,7 @@ load_dotenv()
 
 from flask import Flask, request, jsonify
 import requests
+import threading
 import google.generativeai as genai
 from pymongo import MongoClient
 from datetime import datetime, timedelta
@@ -112,6 +113,10 @@ def verifier():
 def recevoir():
     data = request.get_json()
     # --- ANTI-BOUCLE : On commence ici ---
+    threading.Thread(target=traiter_message, args=(data,)).start()
+    return "OK", 200
+
+def traiter_message(data):
     try:
         entry_check = data["entry"][0]["changes"][0]["value"]
         # Si c'est un statut "sent / lu", pas un vrai message, on s'arrête et on dit OK
@@ -364,7 +369,7 @@ REGLES DURES - SI TU CASSES UNE REGLE, TU AS FAUX :
 9. Ne montre JAMAIS _ENVOYER_A_JM_ ou __BOUTONS__ ou __PHOTO_JM__ au client.
 10. Si le client dit merci / ok / non / au revoir, ne repose PAS de question. Dis juste "Avec plaisir ! 🙏"
 11. EMOJIS : 1 ou 2 max, à la fin, utilise UNIQUEMENT la liste en haut. Jamais 😍 à chaque fois. Jamais le même emoji 2 fois de suite.
-
+12. Tu termine toujours ton message par : assistant IA JM_Bot Services.
 HISTORIQUE DE LA CONVERSATION :
 {historique}
 
@@ -379,7 +384,11 @@ RAPPEL FINAL : Réponds court, 3 lignes max, en suivant ton parcours. Respecte l
                 print(f"Erreur Gemini: {e}")
                 reponse = "Désolé, petit souci, tu peux répéter ?"
 
-                # --- On Envoie la reponse ---
+                # --- ON FORCE LA SIGNATURE ---
+                SIGNATURE = "\n\nAssistant IA JM_Bot Services." 
+                if "Assistant IA" not in reponse:
+                        reponse = reponse + SIGNATURE
+
         print(f"REPONSE A ENVOYER: {reponse[:200]}")
 
         if "__BOUTONS__" in reponse:
