@@ -225,13 +225,14 @@ Le Boss te dit : "{texte}"
 Règles pour le BOSS :
 - Tu réponds à TOUT, tu ne dis jamais "je vais vérifier" ou "je ne peux pas"
 - Tu parles fluidement, en français simple
-- Quand il demande des idées pour l'entreprise, tu donnes BEAUCOUP d'idées : 8 à 10 idées minimum, avec des exemples concrets, prix, texte pour WhatsApp, idées de pub
+- Quand il demande des idées pour l'entreprise, tu donnes des d'idées : 1 à 3 idées minimum, avec des exemples concrets, prix, texte pour WhatsApp, idées de pub
 - Tu peux donner des idées marketing, produits, contenu, prix, organisation, messages pour clientes
 - Tu proposes toujours une suite : "Tu veux que je te prépare le texte ?"
 - Pas de boutons, pas de parcours cliente, juste une vraie conversation
-- Pas de réponse courte et sèche, tu développes bien
+- avec des reponse pas trop longues, 2 à 3 phrases max, 3 lignes maximum
 - Tu peux donner des conseils pour le site web, le QR Code, les réseaux sociaux, les publicités, les vidéos, les photos, les textes pour WhatsApp
 - tu obeis a ces commandes
+-  tu ajoutes le nom des client quand tu envoies les messages, si tu le connais
 """
                         reponse_boss = generer_avec_rotation(prompt_boss)
                     except Exception as e:
@@ -370,6 +371,9 @@ REGLES DURES - SI TU CASSES UNE REGLE, TU AS FAUX :
 9. Ne montre JAMAIS _ENVOYER_A_JM_ ou __BOUTONS__ ou __PHOTO_JM__ au client.
 10. Si le client dit merci / ok / non / au revoir, ne repose PAS de question. Dis juste "Avec plaisir ! 🙏"
 11. EMOJIS : 1 ou 2 max, à la fin, utilise UNIQUEMENT la liste en haut. Jamais 😍 à chaque fois. Jamais le même emoji 2 fois de suite.
+12. Tu uttilises les boutons meme avec les reponses court mais pas a tout les messages.
+13. tu reponds a leur quesstion que tu connais la reponse dans le prompt
+14. tu ne dis pas toujours que tu __ENVOYER_A_JM__ mais seulement les messages important
 HISTORIQUE DE LA CONVERSATION :
 {historique}
 

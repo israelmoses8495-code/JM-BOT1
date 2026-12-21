@@ -6,4 +6,4 @@ services:
     startCommand: gunicorn app:app
     envVars:
             - key: VERIFY_TOKEN
-        value:bot_26422
+        sync: false
