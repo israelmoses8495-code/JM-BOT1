@@ -4,3 +4,5 @@ gunicorn==21.2.0
 python-dotenv==1.0.0
 google-generativeai==0.8.3
 pymongo==4.6.0
+gspread
+google-auth
