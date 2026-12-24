@@ -781,7 +781,7 @@ Utilise l'historique, respecte le parcours commercial, réponds directement et p
             texte_simple = parties[0].strip()
             # --- ON FORCE LA SIGNATURE ICI, DANS LE TEXTE SIMPLE ---
             if "Assistant IA" not in texte_simple:
-                texte_simple = texte_simple + "\n\n 𝗝𝗠_𝗕𝗢𝗧 𝗔𝗜 ."
+                texte_simple = texte_simple + "\n\nJM_BOT AI."
             boutons_texte = parties[1].strip()
             liste_boutons = [b.strip()[:20] for b in boutons_texte.split("|")][:3]
             try:
@@ -795,7 +795,7 @@ Utilise l'historique, respecte le parcours commercial, réponds directement et p
                 reponse = reponse[:3900]
             # --- ON FORCE LA SIGNATURE ICI, DANS LE TEXTE SIMPLE ---
             if "Assistant IA" not in reponse:
-                reponse = reponse + "\n\n 𝗝𝗠_𝗕𝗢𝗧 𝗔𝗜 ."
+                reponse = reponse + "\n\nJM_BOT AI."
             envoyer_message_client(numero_client, reponse)
 
         # --- SAUVEGARDE DANS MONGO ---
