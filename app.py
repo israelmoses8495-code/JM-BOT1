@@ -768,7 +768,8 @@ Utilise l'historique, respecte le parcours commercial, réponds directement et p
                 print(f"Erreur Gemini: {e}")
                 reponse = "Désolé, petit souci, tu peux répéter ?"
 
-
+        code = ""
+        texte_simple = reponse
         print(f"REPONSE A ENVOYER: {reponse[:200]}")
         if "[ENVOYER_PRODUIT:" in reponse:
          code = reponse.split("[ENVOYER_PRODUIT:")[1].split("]")[0].strip()
