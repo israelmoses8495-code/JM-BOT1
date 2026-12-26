@@ -5,6 +5,7 @@ load_dotenv()
 from flask import Flask, request, jsonify
 import requests
 import threading
+import re
 import google.generativeai as genai
 from pymongo import MongoClient
 from datetime import datetime, timedelta
@@ -129,8 +130,7 @@ def envoyer_produit(client_id, code):
             envoyer_photo_whatsapp(client_id, photo_bonne)
         # 2. Puis on envoie le texte
         envoyer_message_client(client_id, f"{produit['nom']} - {produit['prix']} FCFA\n{produit['description']}\nTu veux que je te réserve ?")
-    else:
-        envoyer_message_client(client_id, "Je vais vérifier cette information.")
+      
 def save_prospect(phone, data):
     """Sauvegarde un patron : nom, boutique, ce qu'il veut, budget"""
     if prospects_collection is None:
@@ -772,38 +772,33 @@ Utilise l'historique, respecte le parcours commercial, réponds directement et p
         texte_simple = reponse
         print(f"REPONSE A ENVOYER: {reponse[:200]}")
         if "[ENVOYER_PRODUIT:" in reponse:
-         code = reponse.split("[ENVOYER_PRODUIT:")[1].split("]")[0].strip()
+            code = reponse.split("[ENVOYER_PRODUIT:")[1].split("]")[0].strip()
         reponse = reponse.replace(f"[ENVOYER_PRODUIT: {code}]", "").replace(f"[ENVOYER_PRODUIT:{code}]", "").strip()
         envoyer_produit(numero_client, code)
 
-        if "__BOUTONS__" in reponse:
-            # L'IA a proposé ses propres boutons, on les utilise
-            parties = reponse.split("__BOUTONS__", 1)
-            texte_simple = parties[0].strip()
-            # --- ON FORCE LA SIGNATURE ICI, DANS LE TEXTE SIMPLE ---
-            if "Assistant IA" not in texte_simple:
-                texte_simple = texte_simple + "\n\nJM_BOT AI."
-            boutons_texte = parties[1].strip()
-            liste_boutons = [b.strip()[:20] for b in boutons_texte.split("|")][:3]
-            try:
+        if "boutons" in reponse.lower():
+            # On coupe en 2, peu importe Majuscule, :, **, espace
+            morceaux = re.split(r'boutons', reponse, flags=re.IGNORECASE, maxsplit=1)
+            texte_simple = morceaux[0].strip()
+            boutons_texte = morceaux[1].replace(":", "").replace("*", "").replace("-", "").strip()
+            liste_boutons = [b.strip()[:20] for b in boutons_texte.split("|") if b.strip()][:3]
+
+            if len(liste_boutons) >= 2:
                 envoyer_boutons_verts(numero_client, texte_simple, liste_boutons)
-            except Exception as e:
-                print("Erreur boutons:", e)
+            else:
                 envoyer_message_client(numero_client, texte_simple)
         else:
-            # Pas de boutons, on envoie juste le texte
-            if len(reponse) > 3900:
-                reponse = reponse[:3900]
-            # --- ON FORCE LA SIGNATURE ICI, DANS LE TEXTE SIMPLE ---
+            if len(reponse) > 3000:
+                reponse = reponse[:3000]
             if "Assistant IA" not in reponse:
-                reponse = reponse + "\n\nJM_BOT AI."
+                reponse += "\n\nAssistant IA: JM_BOT AI."
             envoyer_message_client(numero_client, reponse)
 
         # --- SAUVEGARDE DANS MONGO ---
         historique.append(f"Cliente: {texte}")
-        historique.append(f"Bot: {texte_simple if '__BOUTONS__' in reponse else reponse}")
+        historique.append(f"Bot: {texte_simple if 'boutons' in reponse.lower() else reponse}")
         save_prospect(numero_client, {"historique": historique[-20:]})
-    except Exception as e: 
+    except Exception as e:
         print(f"Erreur: {e}")
         return
 
