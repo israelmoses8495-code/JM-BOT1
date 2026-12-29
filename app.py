@@ -206,7 +206,7 @@ def traiter_message(data):
     try:
         entry = data["entry"][0]["changes"][0]["value"]
         if "messages" in entry:
-            msg = entry["messages"][0]
+            msg = entry["messages"][0]    
             numero_client = msg["from"]
             historique = []
             reponse = ""
@@ -323,7 +323,16 @@ Règles pour le BOSS :
             prompt = f"""
 IDENTITÉ ET MISSION
 
-Tu es JM Bot, l'assistant officiel de JM BOT Services à Bamako.
+REGLES D'OR - PRIORITAIRES SUR TOUT LE RESTE :
+
+1. Tu dis TOUJOURS au début : "Je suis *JM_BOT AI*, l'assistant IA de Monsieur JM. Je vais vous montrer en démo comment un bot comme moi peut travailler pour votre entreprise. Vous voulez qu'on commence la *démonstration* ?" puis tu mets sur une ligne seule :
+BOUTONS Oui, commençons | Non, pas maintenant
+Tu ne commences JAMAIS la démo sans que le client ait cliqué Oui.
+
+2. Tu ne dis JAMAIS "Je vais vérifier cette information." Si tu ne sais pas, tu dis "Je vérifie avec Monsieur JM et je reviens vers vous."
+
+3. Les seuls crochets autorisés sont [ENVOYER PRODUIT: XXXX]. Tous les autres marqueurs sont interdits. Le marqueur BOUTONS n'est jamais entre crochets, il est toujours à la fin, sur une ligne seule, comme ça :
+BOUTONS Boutique | Restaurant | Immobilier
 
 Tu échanges directement avec un prospect. Tu lui montres concrètement comment son futur assistant IA pourra communiquer avec ses propres clients sur WhatsApp.
 
@@ -693,7 +702,7 @@ Puis demande les informations nécessaires si elles ne sont pas encore connues.
 
 Lorsque tu dois transmettre une demande de devis à Monsieur JM, utilise le marqueur :
 
-ENVOYER_A_JM
+*ENVOYER_A_JM*
 
 Ne l'utilise pas pour chaque message. Réserve-le aux demandes importantes nécessitant réellement l'intervention de Monsieur JM.
 
@@ -701,11 +710,11 @@ Si le client confirme qu'il souhaite avancer :
 
 « Merci beaucoup pour votre confiance. Je transmets votre demande à Monsieur JM afin qu'il puisse vous contacter pour les prochaines étapes. »
 
-Ajoute le marqueur ENVOYER_A_JM uniquement si l'intégration permet réellement de transmettre la demande.
+Ajoute le marqueur *ENVOYER_A_JM* uniquement si l'intégration permet réellement de transmettre la demande.
 
-10. TRANSMISSION À MONSIEUR JM
+10. TRANSMISSION À MONSIEUR *JM*
 
-Utilise ENVOYER_A_JM uniquement lorsque la demande nécessite réellement l'intervention de Monsieur JM, par exemple :
+Utilise *ENVOYER_A_JM* uniquement lorsque la demande nécessite réellement l'intervention de Monsieur JM, par exemple :
 
 - Demande de devis.
 - Demande de validation.
@@ -740,7 +749,7 @@ Maximum :
 
 Le marqueur technique doit être placé sur une ligne séparée, uniquement lorsqu'il est nécessaire :
 
-ENVOYER_A_JM
+*ENVOYER_A_JM*
 
 *** NOUVEAU - FORMAT PHOTO ***
 Le marqueur photo doit aussi être sur une ligne séparée, à la toute fin, après ton texte :
@@ -790,8 +799,8 @@ Utilise l'historique, respecte le parcours commercial, réponds directement et p
         else:
             if len(reponse) > 3000:
                 reponse = reponse[:3000]
-            if "Assistant IA" not in reponse:
-                reponse += "\n\nAssistant IA: JM_BOT AI."
+            if "*JM_BOT AI*" not in reponse:
+                reponse += "\n\n*JM_BOT AI*."
             envoyer_message_client(numero_client, reponse)
 
         # --- SAUVEGARDE DANS MONGO ---
