@@ -137,12 +137,19 @@ def save_prospect(phone, data):
         return False
     try:
         data["phone"] = phone
-        data["updated_at"] = datetime.now()
+        maintenant = datetime.now()
+        data["updated_at"] = maintenant
+        data["last_message"] = maintenant
         prospects_collection.update_one(
             {"phone": phone},
             {"$set": data, "$setOnInsert": {"created_at": datetime.now()}},
             upsert=True
         )
+        for champ in ("relance_24h", "relance_72h"):
+            prospects_collection.update_one(
+                {"phone": phone, champ: {"$exists": False}},
+                {"$set": {champ: False}}
+            )
         return True
     except Exception as e:
         print(f"Erreur save prospect: {e}")
@@ -162,6 +169,50 @@ def envoyer_message_client(numero_client, texte):
     }
     r = requests.post(url, headers=headers, json=payload)
     print("Envoi:", r.status_code, r.text)
+
+def faire_relance_manuelle():
+    if prospects_collection is None:
+        return "Mongo n'est pas connecté, je ne peux pas relancer les clients."
+
+    maintenant = datetime.now()
+    relances_24h = 0
+    relances_72h = 0
+
+    for prospect in prospects_collection.find():
+        last_message = prospect.get("last_message")
+        if not last_message:
+            continue
+
+        heures_sans_message = (maintenant - last_message).total_seconds() / 3600
+        etape = prospect.get("etape", "accueil")
+        if etape not in ("demo", "vente"):
+            continue
+
+        nom = prospect.get("nom") or "client"
+        activite = prospect.get("activite") or "ton activité"
+
+        if 24 < heures_sans_message < 72 and not prospect.get("relance_24h", False):
+            envoyer_message_client(
+                prospect["phone"],
+                f"Salut {nom}, c'est ton assistant, tu avais vu la démo pour ta boutique {activite}, tu veux qu'on avance ? Réponds OUI si tu veux."
+            )
+            prospects_collection.update_one(
+                {"_id": prospect["_id"]},
+                {"$set": {"relance_24h": True}}
+            )
+            relances_24h += 1
+        elif heures_sans_message > 72 and not prospect.get("relance_72h", False):
+            envoyer_message_client(
+                prospect["phone"],
+                f"Salut {nom}, ça fait 3 jours, on en était à la création de ton bot pour {activite}. On lance ? C'est le bon moment."
+            )
+            prospects_collection.update_one(
+                {"_id": prospect["_id"]},
+                {"$set": {"relance_72h": True}}
+            )
+            relances_72h += 1
+
+    return f"J'ai relancé {relances_24h} clients en 24h et {relances_72h} clients en 72h"
 
 def envoyer_boutons_verts(numero_client, texte, boutons):
      url = f"https://graph.facebook.com/v21.0/{PHONE_NUMBER_ID}/messages"
@@ -243,6 +294,11 @@ def traiter_message(data):
                 # --- PARTIE 3 : COMMANDES DU BOSS ---
                 texte_bas = texte.lower()
                 reponse_boss = ""
+
+                if texte_bas == "relance":
+                    reponse_boss = faire_relance_manuelle()
+                    envoyer_message_client(numero_client, reponse_boss)
+                    return "OK"
 
                 # Commande 1 : Combien de personnes aujourd'hui ?
                 if "combien" in texte_bas and ("personne" in texte_bas or "contact" in texte_bas or "patron" in texte_bas):
