@@ -219,6 +219,18 @@ def traiter_message(data):
                 if texte:
                     print(f"Bouton cliqué : {texte}")
             print(f"TEXTE RECU: {texte} | NUMERO: {numero_client}")
+            prospect = get_prospect(numero_client)
+            if prospect is None:
+                prospect = {
+                    "phone": numero_client,
+                    "etape": "accueil",
+                    "nom": "",
+                    "activite": "",
+                    "entreprise": "",
+                    "quartier": "",
+                    "historique": []
+                }
+            etape = prospect.get("etape", "accueil")
             # --- PARTIE 1 : C'EST LE BOSS OU UN PATRON ? ---
             numero_nettoye = numero_client.replace("+", "").replace(" ", "")
             if numero_nettoye.endswith("84921279"):
@@ -458,36 +470,44 @@ RAPPEL FINAL : Utilise l'historique, 1 seule question, ne recommence jamais une 
                 print(f"Erreur Gemini: {e}")
                 reponse = "Désolé, petit souci, tu peux répéter ?"
 
-        code = ""
-        texte_simple = reponse
-        print(f"REPONSE A ENVOYER: {reponse[:200]}")
-        if "[ENVOYER_PRODUIT:" in reponse:
-            code = reponse.split("[ENVOYER_PRODUIT:")[1].split("]")[0].strip()
-        reponse = reponse.replace(f"[ENVOYER_PRODUIT: {code}]", "").replace(f"[ENVOYER_PRODUIT:{code}]", "").strip()
-        envoyer_produit(numero_client, code)
+            code = ""
+            texte_simple = reponse
+            print(f"REPONSE A ENVOYER: {reponse[:200]}")
+            if "[ENVOYER_PRODUIT:" in reponse:
+                code = reponse.split("[ENVOYER_PRODUIT:")[1].split("]")[0].strip()
+            reponse = reponse.replace(f"[ENVOYER_PRODUIT: {code}]", "").replace(f"[ENVOYER_PRODUIT:{code}]", "").strip()
 
-        if "boutons" in reponse.lower():
-            # On coupe en 2, peu importe Majuscule, :, **, espace
-            morceaux = re.split(r'boutons', reponse, flags=re.IGNORECASE, maxsplit=1)
-            texte_simple = morceaux[0].strip()
-            boutons_texte = morceaux[1].replace(":", "").replace("*", "").replace("-", "").strip()
-            liste_boutons = [b.strip()[:20] for b in boutons_texte.split("|") if b.strip()][:3]
+            if code:
+                envoyer_produit(numero_client, code)
 
-            if len(liste_boutons) >= 2:
-                envoyer_boutons_verts(numero_client, texte_simple, liste_boutons)
+            if "boutons" in reponse.lower():
+                # On coupe en 2, peu importe Majuscule, :, **, espace
+                morceaux = re.split(r'boutons', reponse, flags=re.IGNORECASE, maxsplit=1)
+                texte_simple = morceaux[0].strip()
+                boutons_texte = morceaux[1].replace(":", "").replace("*", "").replace("-", "").strip()
+                liste_boutons = [b.strip()[:20] for b in boutons_texte.split("|") if b.strip()][:3]
+
+                if len(liste_boutons) >= 2:
+                    envoyer_boutons_verts(numero_client, texte_simple, liste_boutons)
+                else:
+                    envoyer_message_client(numero_client, texte_simple)
             else:
-                envoyer_message_client(numero_client, texte_simple)
-        else:
-            if len(reponse) > 3000:
-                reponse = reponse[:3000]
-            if "*JM_BOT AI*" not in reponse:
-                reponse += "\n\n*JM_BOT AI*."
-            envoyer_message_client(numero_client, reponse)
+                if len(reponse) > 3000:
+                    reponse = reponse[:3000]
+                if "*JM_BOT AI*" not in reponse:
+                    reponse += "\n\n*JM_BOT AI*."
+                envoyer_message_client(numero_client, reponse)
 
-        # --- SAUVEGARDE DANS MONGO ---
-        historique.append(f"Cliente: {texte}")
-        historique.append(f"Bot: {texte_simple if 'boutons' in reponse.lower() else reponse}")
-        save_prospect(numero_client, {"historique": historique[-20:]})
+            # ===== 2EME CODE : ON FAIT AVANCER L'ETAPE AVANT DE SAUVEGARDER =====
+            if prospect.get("nom") and prospect.get("activite") and etape == "accueil":
+                prospect["etape"] = "demo"
+            if "mon bot" in texte.lower() or "je veux avancer" in texte.lower():
+                prospect["etape"] = "vente"
+
+            # # --- SAUVEGARDE DANS MONGO ---
+            historique.append(f"Cliente: {texte}")
+            historique.append(f"Bot: {texte_simple if 'boutons' in reponse.lower() else reponse}")
+            save_prospect(numero_client, {"historique": historique[-20:]})
     except Exception as e:
         print(f"Erreur: {e}")
         return
