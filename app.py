@@ -6,6 +6,7 @@ from flask import Flask, request, jsonify
 import requests
 import threading
 import re
+import unicodedata
 import google.generativeai as genai
 from pymongo import MongoClient
 from datetime import datetime, timedelta
@@ -155,20 +156,139 @@ def save_prospect(phone, data):
         print(f"Erreur save prospect: {e}")
         return False
 
-def envoyer_message_client(numero_client, texte):
+def envoyer_message_client(numero_client, texte, media_url=None, media_type=None):
     url = f"https://graph.facebook.com/v21.0/{PHONE_NUMBER_ID}/messages"
     headers = {
         "Authorization": f"Bearer {WHATSAPP_TOKEN}",
         "Content-Type": "application/json"
     }
-    payload = {
-        "messaging_product": "whatsapp",
-        "to": numero_client,
-        "type": "text",
-        "text": {"body": texte}
-    }
+    if media_url and media_type in ("image", "video"):
+        contenu_media = {"link": media_url}
+        if texte:
+            contenu_media["caption"] = texte
+        payload = {
+            "messaging_product": "whatsapp",
+            "to": numero_client,
+            "type": media_type,
+            media_type: contenu_media
+        }
+    else:
+        payload = {
+            "messaging_product": "whatsapp",
+            "to": numero_client,
+            "type": "text",
+            "text": {"body": texte}
+        }
     r = requests.post(url, headers=headers, json=payload)
     print("Envoi:", r.status_code, r.text)
+    return r
+
+def normaliser_texte_recherche(texte):
+    texte = unicodedata.normalize("NFD", texte.casefold())
+    return "".join(caractere for caractere in texte if unicodedata.category(caractere) != "Mn")
+
+def extraire_commande_envoie(texte):
+    debut = re.match(r"^\s*envoie\s+(?:à|a)\b", texte, flags=re.IGNORECASE)
+    if not debut:
+        return None
+
+    commande = texte[debut.end():].strip()
+    separateur = re.search(r"\s*:\s*", commande)
+    if separateur is None:
+        separateur = re.search(r"\s+que\s+", commande, flags=re.IGNORECASE)
+    if separateur is None:
+        return "", ""
+
+    destinataire = commande[:separateur.start()].strip()
+    message = commande[separateur.end():].strip()
+    return destinataire, message
+
+def trouver_destinataires_boss(destinataire):
+    if prospects_collection is None:
+        return []
+
+    recherche = normaliser_texte_recherche(destinataire)
+    mots = set(re.findall(r"[a-z0-9]+", recherche))
+    prospects = list(prospects_collection.find())
+    autoriser_sans_nom = "accueil" in mots
+
+    def prospect_admissible(prospect):
+        return bool(prospect.get("phone")) and (bool(prospect.get("nom")) or autoriser_sans_nom)
+
+    if re.search(r"\bcontacts?\s+de\b", recherche):
+        return [prospect for prospect in prospects if prospect_admissible(prospect)]
+
+    mots_generiques = {
+        "tous", "ceux", "clients", "client", "les", "mes", "de", "qui", "m", "ont",
+        "ecrit", "depuis", "pas", "plus", "24", "h", "hier", "72", "3", "jours",
+        "vente", "demo", "accueil", "contacts", "contact", "et", "en"
+    }
+    for prospect in prospects:
+        nom = prospect.get("nom")
+        if not nom:
+            continue
+        morceaux_nom = re.findall(r"[a-z0-9]+", normaliser_texte_recherche(str(nom)))
+        if any(mot not in mots_generiques and mot in mots for mot in morceaux_nom):
+            if prospect_admissible(prospect):
+                return [prospect]
+
+    a_ecrit = re.search(r"\b(?:pas|plus)\s+ecrit\s+depuis\b", recherche) is not None
+    duree_72h = (
+        "72h" in recherche
+        or re.search(r"\b72\s+h\b", recherche) is not None
+        or "depuis 72" in recherche
+        or "3 jours" in recherche
+    )
+    duree_24h = (
+        "24h" in recherche
+        or re.search(r"\b24\s+h\b", recherche) is not None
+        or "depuis 24" in recherche
+        or "hier" in mots
+    )
+    inactif_72h = a_ecrit and duree_72h
+    inactif_24h = a_ecrit and duree_24h
+    recent_72h = "tous" in mots and duree_72h
+    recent_24h = "tous" in mots and duree_24h
+
+    etapes = {
+        etape for etape in ("vente", "demo", "accueil")
+        if etape in mots
+    }
+    if not (
+        "tous" in mots or inactif_72h or inactif_24h
+        or recent_72h or recent_24h or etapes
+    ):
+        return []
+
+    maintenant = datetime.now()
+    resultats = []
+    for prospect in prospects:
+        if not prospect_admissible(prospect):
+            continue
+        if etapes and prospect.get("etape") not in etapes:
+            continue
+
+        if inactif_72h or inactif_24h or recent_72h or recent_24h:
+            dernier_message = prospect.get("last_message")
+            if not isinstance(dernier_message, datetime):
+                continue
+            maintenant_prospect = (
+                datetime.now(dernier_message.tzinfo)
+                if dernier_message.tzinfo
+                else maintenant
+            )
+            age = maintenant_prospect - dernier_message
+            if inactif_72h and not age > timedelta(hours=72):
+                continue
+            if inactif_24h and not age > timedelta(hours=24):
+                continue
+            if recent_72h and not timedelta(0) <= age < timedelta(hours=72):
+                continue
+            if recent_24h and not timedelta(0) <= age < timedelta(hours=24):
+                continue
+        resultats.append(prospect)
+
+    return resultats
 
 def faire_relance_manuelle():
     if prospects_collection is None:
@@ -269,6 +389,24 @@ def traiter_message(data):
                 texte = msg.get("interactive", {}).get("button_reply", {}).get("title", "")
                 if texte:
                     print(f"Bouton cliqué : {texte}")
+            media_type = msg.get("media_type")
+            media_url = msg.get("media_url")
+            media_object = None
+            if not media_type:
+                for type_media in ("image", "video"):
+                    if msg.get(type_media):
+                        media_type = type_media
+                        media_object = msg[type_media]
+                        break
+            if media_type:
+                media_type = str(media_type).lower().split("/", 1)[0]
+                media_object = media_object or msg.get(media_type)
+                if isinstance(media_object, dict):
+                    media_url = media_url or media_object.get("media_url") or media_object.get("url") or media_object.get("link")
+                    if not texte:
+                        texte = media_object.get("caption", "")
+                if not texte:
+                    texte = msg.get("caption", "")
             print(f"TEXTE RECU: {texte} | NUMERO: {numero_client}")
             prospect = get_prospect(numero_client)
             if prospect is None:
@@ -294,6 +432,69 @@ def traiter_message(data):
                 # --- PARTIE 3 : COMMANDES DU BOSS ---
                 texte_bas = texte.lower()
                 reponse_boss = ""
+
+                commande_envoie = extraire_commande_envoie(texte)
+                if commande_envoie is not None:
+                    destinataire, message = commande_envoie
+                    if not destinataire or not message:
+                        envoyer_message_client(
+                            numero_client,
+                            "Indique le destinataire et le message après « : » ou « que »."
+                        )
+                        return "OK"
+                    if media_type in ("image", "video") and not media_url:
+                        envoyer_message_client(
+                            numero_client,
+                            "Je n'ai pas trouvé le lien de la photo ou de la vidéo à transférer."
+                        )
+                        return "OK"
+                    try:
+                        destinataires = trouver_destinataires_boss(destinataire)
+                    except Exception as e:
+                        print(f"Erreur recherche destinataires Boss: {e}")
+                        envoyer_message_client(numero_client, "Je n'ai pas pu consulter les prospects.")
+                        return "OK"
+
+                    if not destinataires:
+                        reponse_boss = "Je n'ai trouvé personne qui correspond à ta demande"
+                    else:
+                        envoyes = []
+                        echecs = 0
+                        for client in destinataires:
+                            nom_client = client.get("nom") or "client"
+                            contenu = (
+                                message if media_type in ("image", "video")
+                                else f"Salut {nom_client},\n{message}"
+                            )
+                            try:
+                                resultat = envoyer_message_client(
+                                    client["phone"],
+                                    contenu,
+                                    media_url=media_url if media_type in ("image", "video") else None,
+                                    media_type=media_type if media_type in ("image", "video") else None
+                                )
+                            except requests.RequestException as e:
+                                print(f"Erreur envoi commande Boss à {client.get('phone')}: {e}")
+                                echecs += 1
+                                continue
+                            if resultat is not None and 200 <= resultat.status_code < 300:
+                                envoyes.append(client)
+                            else:
+                                echecs += 1
+
+                        if len(envoyes) == 1 and envoyes[0].get("nom"):
+                            reponse_boss = f"C'est fait, j'ai envoyé à {envoyes[0]['nom']}"
+                        elif envoyes:
+                            nombre = len(envoyes)
+                            libelle = "client" if nombre == 1 else "clients"
+                            reponse_boss = f"C'est fait, j'ai envoyé à {nombre} {libelle}"
+                        else:
+                            reponse_boss = "L'envoi a échoué pour tous les destinataires."
+                        if echecs and envoyes:
+                            reponse_boss += f" Échec pour {echecs} destinataire(s)."
+
+                    envoyer_message_client(numero_client, reponse_boss)
+                    return "OK"
 
                 if texte_bas == "relance":
                     reponse_boss = faire_relance_manuelle()
