@@ -185,7 +185,7 @@ def envoyer_message_client(numero_client, texte, media_url=None, media_type=None
 
 def normaliser_texte_recherche(texte):
     texte = unicodedata.normalize("NFD", texte.casefold())
-    return "".join(caractere for caractere in texte if unicodedata.category(caractere) != "Mn")
+    return "".join(caractere for caractere in texte if unicodedata.category(caractere) != "Mn").strip()
 
 def extraire_commande_envoie(texte):
     debut = re.match(r"^\s*envoie\s+(?:à|a)\b", texte, flags=re.IGNORECASE)
@@ -224,13 +224,36 @@ def trouver_destinataires_boss(destinataire):
         "vente", "demo", "accueil", "contacts", "contact", "et", "en"
     }
     for prospect in prospects:
-        nom = prospect.get("nom")
-        if not nom:
-            continue
-        morceaux_nom = re.findall(r"[a-z0-9]+", normaliser_texte_recherche(str(nom)))
-        if any(mot not in mots_generiques and mot in mots for mot in morceaux_nom):
-            if prospect_admissible(prospect):
-                return [prospect]
+        champs_recherche = [
+            normaliser_texte_recherche(str(prospect.get(champ) or ""))
+            for champ in ("nom", "phone")
+        ]
+        champs_recherche = [champ for champ in champs_recherche if champ]
+        recherche_directe = bool(recherche) and not (mots & mots_generiques) and any(
+            recherche in champ or champ in recherche for champ in champs_recherche
+        )
+        correspondance_mot = any(
+            mot not in mots_generiques
+            and len(mot) >= 2
+            and any(mot in champ or champ in mot for champ in champs_recherche)
+            for mot in mots
+        )
+        chiffres_recherche = "".join(re.findall(r"\d", recherche))
+        correspondance_telephone = False
+        if len(chiffres_recherche) >= 4:
+            correspondance_telephone = any(
+                chiffres_champ
+                and (
+                    chiffres_recherche in chiffres_champ
+                    or chiffres_champ in chiffres_recherche
+                )
+                for chiffres_champ in (
+                    "".join(re.findall(r"\d", champ))
+                    for champ in champs_recherche
+                )
+            )
+        if (recherche_directe or correspondance_mot or correspondance_telephone) and prospect_admissible(prospect):
+            return [prospect]
 
     a_ecrit = re.search(r"\b(?:pas|plus)\s+ecrit\s+depuis\b", recherche) is not None
     duree_72h = (
@@ -432,6 +455,29 @@ def traiter_message(data):
                 # --- PARTIE 3 : COMMANDES DU BOSS ---
                 texte_bas = texte.lower()
                 reponse_boss = ""
+
+                if texte_bas.strip() == "liste clients":
+                    try:
+                        if prospects_collection is None:
+                            reponse_boss = "Boss, Mongo n'est pas connecté."
+                        else:
+                            clients_connus = []
+                            for prospect_connu in prospects_collection.find():
+                                nom_connu = str(prospect_connu.get("nom") or "").strip()
+                                if nom_connu:
+                                    etape_connue = prospect_connu.get("etape") or "inconnue"
+                                    clients_connus.append(
+                                        f"{len(clients_connus) + 1}. {nom_connu} - {etape_connue}"
+                                    )
+                            reponse_boss = (
+                                ", ".join(clients_connus)
+                                if clients_connus
+                                else "Je ne connais encore aucun client avec un nom."
+                            )
+                    except Exception as e:
+                        reponse_boss = f"Boss, erreur liste clients : {e}"
+                    envoyer_message_client(numero_client, reponse_boss)
+                    return "OK"
 
                 commande_envoie = extraire_commande_envoie(texte)
                 if commande_envoie is not None:
