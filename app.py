@@ -52,14 +52,42 @@ except Exception as e:
     print(f"❌ Erreur Mongo: {e}")
     mongo_client = None
 
-def get_prospect(phone):
+def get_prospect(telephone):
     """Retrouve un patron qui a déjà parlé au bot"""
     if prospects_collection is None:
         return None
     try:
-        return prospects_collection.find_one({"phone": phone})
+        return prospects_collection.find_one({"telephone": telephone})
     except:
         return None
+
+def migrer_anciens_prospects():
+    if prospects_collection is None:
+        return
+    try:
+        for ancien_champ in ("phone", "téléphone"):
+            for prospect in prospects_collection.find({ancien_champ: {"$exists": True}}):
+                telephone = prospect.get(ancien_champ)
+                if ancien_champ == "téléphone" and prospect.get("telephone"):
+                    telephone = prospect["telephone"]
+                champs_a_definir = {"nom": prospect.get("nom") or ""}
+                if ancien_champ == "phone" or telephone is not None:
+                    champs_a_definir["telephone"] = telephone
+                prospects_collection.update_one(
+                    {"_id": prospect["_id"]},
+                    {
+                        "$set": champs_a_definir,
+                        "$unset": {ancien_champ: ""}
+                    }
+                )
+        prospects_collection.update_many(
+            {"nom": {"$exists": False}},
+            {"$set": {"nom": ""}}
+        )
+    except Exception as e:
+        print(f"Erreur migration prospects: {e}")
+
+migrer_anciens_prospects()
 # --- CONFIG GOOGLE SHEET ---
 GSPREAD_SERVICE_ACCOUNT_FILE = os.getenv("GSPREAD_SERVICE_ACCOUNT_FILE", "credentials.json")
 GSPREAD_WORKSHEET_NAME = os.getenv("GSPREAD_WORKSHEET_NAME", "JM_BOT")
@@ -132,23 +160,26 @@ def envoyer_produit(client_id, code):
         # 2. Puis on envoie le texte
         envoyer_message_client(client_id, f"{produit['nom']} - {produit['prix']} FCFA\n{produit['description']}\nTu veux que je te réserve ?")
       
-def save_prospect(phone, data):
+def save_prospect(telephone, data):
     """Sauvegarde un patron : nom, boutique, ce qu'il veut, budget"""
     if prospects_collection is None:
         return False
     try:
-        data["phone"] = phone
+        data["telephone"] = telephone
         maintenant = datetime.now()
         data["updated_at"] = maintenant
         data["last_message"] = maintenant
+        champs_creation = {"created_at": datetime.now()}
+        if "nom" not in data:
+            champs_creation["nom"] = ""
         prospects_collection.update_one(
-            {"phone": phone},
-            {"$set": data, "$setOnInsert": {"created_at": datetime.now()}},
+            {"telephone": telephone},
+            {"$set": data, "$setOnInsert": champs_creation},
             upsert=True
         )
         for champ in ("relance_24h", "relance_72h"):
             prospects_collection.update_one(
-                {"phone": phone, champ: {"$exists": False}},
+                {"telephone": telephone, champ: {"$exists": False}},
                 {"$set": {champ: False}}
             )
         return True
@@ -213,7 +244,7 @@ def trouver_destinataires_boss(destinataire):
     autoriser_sans_nom = "accueil" in mots
 
     def prospect_admissible(prospect):
-        return bool(prospect.get("phone")) and (bool(prospect.get("nom")) or autoriser_sans_nom)
+        return bool(prospect.get("telephone")) and (bool(prospect.get("nom")) or autoriser_sans_nom)
 
     if re.search(r"\bcontacts?\s+de\b", recherche):
         return [prospect for prospect in prospects if prospect_admissible(prospect)]
@@ -226,7 +257,7 @@ def trouver_destinataires_boss(destinataire):
     for prospect in prospects:
         champs_recherche = [
             normaliser_texte_recherche(str(prospect.get(champ) or ""))
-            for champ in ("nom", "phone")
+            for champ in ("nom", "telephone")
         ]
         champs_recherche = [champ for champ in champs_recherche if champ]
         recherche_directe = bool(recherche) and not (mots & mots_generiques) and any(
@@ -336,7 +367,7 @@ def faire_relance_manuelle():
 
         if 24 < heures_sans_message < 72 and not prospect.get("relance_24h", False):
             envoyer_message_client(
-                prospect["phone"],
+                prospect["telephone"],
                 f"Salut {nom}, c'est ton assistant, tu avais vu la démo pour ta boutique {activite}, tu veux qu'on avance ? Réponds OUI si tu veux."
             )
             prospects_collection.update_one(
@@ -346,7 +377,7 @@ def faire_relance_manuelle():
             relances_24h += 1
         elif heures_sans_message > 72 and not prospect.get("relance_72h", False):
             envoyer_message_client(
-                prospect["phone"],
+                prospect["telephone"],
                 f"Salut {nom}, ça fait 3 jours, on en était à la création de ton bot pour {activite}. On lance ? C'est le bon moment."
             )
             prospects_collection.update_one(
@@ -434,7 +465,7 @@ def traiter_message(data):
             prospect = get_prospect(numero_client)
             if prospect is None:
                 prospect = {
-                    "phone": numero_client,
+                    "telephone": numero_client,
                     "etape": "accueil",
                     "nom": "",
                     "activite": "",
@@ -464,11 +495,16 @@ def traiter_message(data):
                             clients_connus = []
                             for prospect_connu in prospects_collection.find():
                                 nom_connu = str(prospect_connu.get("nom") or "").strip()
-                                if nom_connu:
+                                telephone_connu = str(prospect_connu.get("telephone") or "").strip()
+                                if nom_connu or telephone_connu:
                                     etape_connue = prospect_connu.get("etape") or "inconnue"
-                                    clients_connus.append(
-                                        f"{len(clients_connus) + 1}. {nom_connu} - {etape_connue}"
-                                    )
+                                    numero_ligne = len(clients_connus) + 1
+                                    if nom_connu:
+                                        identite = f"{nom_connu} - {telephone_connu}" if telephone_connu else nom_connu
+                                        ligne_client = f"{numero_ligne}. {identite} - {etape_connue}"
+                                    else:
+                                        ligne_client = f"{numero_ligne}. {telephone_connu}"
+                                    clients_connus.append(ligne_client)
                             reponse_boss = (
                                 ", ".join(clients_connus)
                                 if clients_connus
@@ -514,13 +550,13 @@ def traiter_message(data):
                             )
                             try:
                                 resultat = envoyer_message_client(
-                                    client["phone"],
+                                    client["telephone"],
                                     contenu,
                                     media_url=media_url if media_type in ("image", "video") else None,
                                     media_type=media_type if media_type in ("image", "video") else None
                                 )
                             except requests.RequestException as e:
-                                print(f"Erreur envoi commande Boss à {client.get('phone')}: {e}")
+                                print(f"Erreur envoi commande Boss à {client.get('telephone')}: {e}")
                                 echecs += 1
                                 continue
                             if resultat is not None and 200 <= resultat.status_code < 300:
@@ -572,8 +608,8 @@ def traiter_message(data):
                                 reponse_boss = "👑 Boss, les 10 derniers patrons :\n\n"
                                 for p in derniers:
                                     nom = p.get("nom", "Sans nom")
-                                    phone = p.get("phone", "Sans numéro")
-                                    reponse_boss += f"- {nom} : {phone}\n"
+                                    telephone = p.get("telephone", "Sans numéro")
+                                    reponse_boss += f"- {nom} : {telephone}\n"
                         else:
                             reponse_boss = "👑 Boss, Mongo n'est pas connecté."
                     except Exception as e:
@@ -592,10 +628,10 @@ def traiter_message(data):
                                 reponse_boss = "Boss, voici quoi de neuf :\n\n"
                                 for p in derniers:
                                     nom = p.get("nom", "Sans nom")
-                                    phone = p.get("phone", "Sans numéro")
+                                    telephone = p.get("telephone", "Sans numéro")
                                     hist = p.get("historique", [])
                                     dernier_msg = hist[-1] if hist else "Pas de message"
-                                    reponse_boss += f"- {nom} ({phone}) a dit : {dernier_msg}\n"
+                                    reponse_boss += f"- {nom} ({telephone}) a dit : {dernier_msg}\n"
                         envoyer_message_client(numero_client, reponse_boss)
                         return "OK", 200
                     except Exception as e:
@@ -628,7 +664,9 @@ Règles pour le BOSS :
                 envoyer_message_client(numero_client, reponse_boss)
                 return jsonify({"status": "ok"})
             # --- MEMOIRE LONGUE AVEC MONGO ---
-            prospect = get_prospect(numero_client)
+            prospect_enregistre = get_prospect(numero_client)
+            if prospect_enregistre is not None:
+                prospect = prospect_enregistre
             if prospect and "historique" in prospect:
                 historique = prospect["historique"][-10:]
             else:
@@ -810,7 +848,15 @@ RAPPEL FINAL : Utilise l'historique, 1 seule question, ne recommence jamais une 
             # # --- SAUVEGARDE DANS MONGO ---
             historique.append(f"Cliente: {texte}")
             historique.append(f"Bot: {texte_simple if 'boutons' in reponse.lower() else reponse}")
-            save_prospect(numero_client, {"historique": historique[-20:]})
+            donnees_prospect = {"historique": historique[-20:]}
+            nom_detecte = re.search(
+                r"\b(?:je\s+m['’]appelle|moi\s*,?\s*c['’]est)\s+([^\W\d_]+(?:[-'][^\W\d_]+)*)",
+                texte,
+                flags=re.IGNORECASE
+            )
+            if nom_detecte:
+                donnees_prospect["nom"] = nom_detecte.group(1)
+            save_prospect(numero_client, donnees_prospect)
     except Exception as e:
         print(f"Erreur: {e}")
         return
