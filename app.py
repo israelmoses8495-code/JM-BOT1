@@ -4,6 +4,7 @@ load_dotenv()
 
 from flask import Flask, request, jsonify
 import requests
+import time
 import threading
 import re
 import unicodedata
@@ -186,6 +187,25 @@ def save_prospect(telephone, data):
     except Exception as e:
         print(f"Erreur save prospect: {e}")
         return False
+
+def montrer_typing(message_id_client):
+    try:
+        reponse = requests.post(
+            f"https://graph.facebook.com/v21.0/{PHONE_NUMBER_ID}/messages",
+            headers={
+                "Authorization": f"Bearer {WHATSAPP_TOKEN}",
+                "Content-Type": "application/json"
+            },
+            json={
+                "messaging_product": "whatsapp",
+                "status": "read",
+                "message_id": message_id_client,
+                "typing_indicator": {"type": "text"}
+            }
+        )
+        reponse.raise_for_status()
+    except requests.RequestException as e:
+        print(f"Erreur indicateur de saisie WhatsApp: {e}")
 
 def envoyer_message_client(numero_client, texte, media_url=None, media_type=None):
     url = f"https://graph.facebook.com/v21.0/{PHONE_NUMBER_ID}/messages"
@@ -431,6 +451,9 @@ def traiter_message(data):
         entry = data["entry"][0]["changes"][0]["value"]
         if "messages" in entry:
             msg = entry["messages"][0]    
+            message_id_client = msg["id"]
+            montrer_typing(message_id_client)
+            time.sleep(2)
             numero_client = msg["from"]
             historique = []
             reponse = ""
