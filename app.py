@@ -207,6 +207,18 @@ def montrer_typing(message_id_client):
     except requests.RequestException as e:
         print(f"Erreur indicateur de saisie WhatsApp: {e}")
 
+def recuperer_lien_media(media_id):
+    try:
+        reponse = requests.get(
+            f"https://graph.facebook.com/v21.0/{media_id}",
+            headers={"Authorization": f"Bearer {WHATSAPP_TOKEN}"}
+        )
+        reponse.raise_for_status()
+        return reponse.json().get("url")
+    except requests.RequestException as e:
+        print(f"Erreur récupération lien média: {e}")
+        return None
+
 def envoyer_message_client(numero_client, texte, media_url=None, media_type=None):
     url = f"https://graph.facebook.com/v21.0/{PHONE_NUMBER_ID}/messages"
     headers = {
@@ -467,6 +479,7 @@ def traiter_message(data):
                     print(f"Bouton cliqué : {texte}")
             media_type = msg.get("media_type")
             media_url = msg.get("media_url")
+            media_id = msg.get("media_id")
             media_object = None
             if not media_type:
                 for type_media in ("image", "video"):
@@ -479,6 +492,7 @@ def traiter_message(data):
                 media_object = media_object or msg.get(media_type)
                 if isinstance(media_object, dict):
                     media_url = media_url or media_object.get("media_url") or media_object.get("url") or media_object.get("link")
+                    media_id = media_id or media_object.get("media_id") or media_object.get("id")
                     if not texte:
                         texte = media_object.get("caption", "")
                 if not texte:
@@ -558,6 +572,8 @@ def traiter_message(data):
                             "Indique le destinataire et le message après « : » ou « que »."
                         )
                         return "OK"
+                    if media_type in ("image", "video") and not media_url and media_id:
+                        media_url = recuperer_lien_media(media_id)
                     if media_type in ("image", "video") and not media_url:
                         envoyer_message_client(
                             numero_client,
