@@ -241,10 +241,9 @@ def trouver_destinataires_boss(destinataire):
     recherche = normaliser_texte_recherche(destinataire)
     mots = set(re.findall(r"[a-z0-9]+", recherche))
     prospects = list(prospects_collection.find())
-    autoriser_sans_nom = "accueil" in mots
 
     def prospect_admissible(prospect):
-        return bool(prospect.get("telephone")) and (bool(prospect.get("nom")) or autoriser_sans_nom)
+        return bool(prospect.get("telephone"))
 
     if re.search(r"\bcontacts?\s+de\b", recherche):
         return [prospect for prospect in prospects if prospect_admissible(prospect)]
@@ -473,6 +472,18 @@ def traiter_message(data):
                     "quartier": "",
                     "historique": []
                 }
+            if prospects_collection is not None and not numero_client.replace("+", "").replace(" ", "").endswith("84921279"):
+                if not prospect.get("nom"):
+                    if prospect.get("etape") != "demande_nom":
+                        prospects_collection.update_one({"telephone": numero_client}, {"$set": {"etape": "demande_nom"}})
+                        envoyer_message_client(numero_client, "Salut ! 😊 Bienvenue, c'est quoi ton nom ?")
+                        return "OK"
+                    else:
+                        nom = texte.strip().replace("je m'appelle", "").replace("Je m'appelle", "").strip().title()
+                        if nom and len(nom) < 30 and nom.lower() not in ["menu", "salut", "bonjour", "oui", "non"]:
+                            prospects_collection.update_one({"telephone": numero_client}, {"$set": {"nom": nom, "etape": "accueil"}})
+                            envoyer_message_client(numero_client, f"Merci {nom} ! 😊 Tape MENU pour voir nos produits")
+                            return "OK"
             etape = prospect.get("etape", "accueil")
             # --- PARTIE 1 : C'EST LE BOSS OU UN PATRON ? ---
             numero_nettoye = numero_client.replace("+", "").replace(" ", "")
