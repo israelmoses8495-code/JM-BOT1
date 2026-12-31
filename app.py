@@ -6,6 +6,7 @@ from flask import Flask, request, jsonify
 import requests
 import threading
 import re
+import unicodedata
 import google.generativeai as genai
 from pymongo import MongoClient
 from datetime import datetime, timedelta
@@ -51,14 +52,42 @@ except Exception as e:
     print(f"❌ Erreur Mongo: {e}")
     mongo_client = None
 
-def get_prospect(phone):
+def get_prospect(telephone):
     """Retrouve un patron qui a déjà parlé au bot"""
     if prospects_collection is None:
         return None
     try:
-        return prospects_collection.find_one({"phone": phone})
+        return prospects_collection.find_one({"telephone": telephone})
     except:
         return None
+
+def migrer_anciens_prospects():
+    if prospects_collection is None:
+        return
+    try:
+        for ancien_champ in ("phone", "téléphone"):
+            for prospect in prospects_collection.find({ancien_champ: {"$exists": True}}):
+                telephone = prospect.get(ancien_champ)
+                if ancien_champ == "téléphone" and prospect.get("telephone"):
+                    telephone = prospect["telephone"]
+                champs_a_definir = {"nom": prospect.get("nom") or ""}
+                if ancien_champ == "phone" or telephone is not None:
+                    champs_a_definir["telephone"] = telephone
+                prospects_collection.update_one(
+                    {"_id": prospect["_id"]},
+                    {
+                        "$set": champs_a_definir,
+                        "$unset": {ancien_champ: ""}
+                    }
+                )
+        prospects_collection.update_many(
+            {"nom": {"$exists": False}},
+            {"$set": {"nom": ""}}
+        )
+    except Exception as e:
+        print(f"Erreur migration prospects: {e}")
+
+migrer_anciens_prospects()
 # --- CONFIG GOOGLE SHEET ---
 GSPREAD_SERVICE_ACCOUNT_FILE = os.getenv("GSPREAD_SERVICE_ACCOUNT_FILE", "credentials.json")
 GSPREAD_WORKSHEET_NAME = os.getenv("GSPREAD_WORKSHEET_NAME", "JM_BOT")
@@ -131,37 +160,232 @@ def envoyer_produit(client_id, code):
         # 2. Puis on envoie le texte
         envoyer_message_client(client_id, f"{produit['nom']} - {produit['prix']} FCFA\n{produit['description']}\nTu veux que je te réserve ?")
       
-def save_prospect(phone, data):
+def save_prospect(telephone, data):
     """Sauvegarde un patron : nom, boutique, ce qu'il veut, budget"""
     if prospects_collection is None:
         return False
     try:
-        data["phone"] = phone
-        data["updated_at"] = datetime.now()
+        data["telephone"] = telephone
+        maintenant = datetime.now()
+        data["updated_at"] = maintenant
+        data["last_message"] = maintenant
+        champs_creation = {"created_at": datetime.now()}
+        if "nom" not in data:
+            champs_creation["nom"] = ""
         prospects_collection.update_one(
-            {"phone": phone},
-            {"$set": data, "$setOnInsert": {"created_at": datetime.now()}},
+            {"telephone": telephone},
+            {"$set": data, "$setOnInsert": champs_creation},
             upsert=True
         )
+        for champ in ("relance_24h", "relance_72h"):
+            prospects_collection.update_one(
+                {"telephone": telephone, champ: {"$exists": False}},
+                {"$set": {champ: False}}
+            )
         return True
     except Exception as e:
         print(f"Erreur save prospect: {e}")
         return False
 
-def envoyer_message_client(numero_client, texte):
+def envoyer_message_client(numero_client, texte, media_url=None, media_type=None):
     url = f"https://graph.facebook.com/v21.0/{PHONE_NUMBER_ID}/messages"
     headers = {
         "Authorization": f"Bearer {WHATSAPP_TOKEN}",
         "Content-Type": "application/json"
     }
-    payload = {
-        "messaging_product": "whatsapp",
-        "to": numero_client,
-        "type": "text",
-        "text": {"body": texte}
-    }
+    if media_url and media_type in ("image", "video"):
+        contenu_media = {"link": media_url}
+        if texte:
+            contenu_media["caption"] = texte
+        payload = {
+            "messaging_product": "whatsapp",
+            "to": numero_client,
+            "type": media_type,
+            media_type: contenu_media
+        }
+    else:
+        payload = {
+            "messaging_product": "whatsapp",
+            "to": numero_client,
+            "type": "text",
+            "text": {"body": texte}
+        }
     r = requests.post(url, headers=headers, json=payload)
     print("Envoi:", r.status_code, r.text)
+    return r
+
+def normaliser_texte_recherche(texte):
+    texte = unicodedata.normalize("NFD", texte.casefold())
+    return "".join(caractere for caractere in texte if unicodedata.category(caractere) != "Mn").strip()
+
+def extraire_commande_envoie(texte):
+    debut = re.match(r"^\s*envoie\s+(?:à|a)\b", texte, flags=re.IGNORECASE)
+    if not debut:
+        return None
+
+    commande = texte[debut.end():].strip()
+    separateur = re.search(r"\s*:\s*", commande)
+    if separateur is None:
+        separateur = re.search(r"\s+que\s+", commande, flags=re.IGNORECASE)
+    if separateur is None:
+        return "", ""
+
+    destinataire = commande[:separateur.start()].strip()
+    message = commande[separateur.end():].strip()
+    return destinataire, message
+
+def trouver_destinataires_boss(destinataire):
+    if prospects_collection is None:
+        return []
+
+    recherche = normaliser_texte_recherche(destinataire)
+    mots = set(re.findall(r"[a-z0-9]+", recherche))
+    prospects = list(prospects_collection.find())
+
+    def prospect_admissible(prospect):
+        return bool(prospect.get("telephone"))
+
+    if re.search(r"\bcontacts?\s+de\b", recherche):
+        return [prospect for prospect in prospects if prospect_admissible(prospect)]
+
+    mots_generiques = {
+        "tous", "ceux", "clients", "client", "les", "mes", "de", "qui", "m", "ont",
+        "ecrit", "depuis", "pas", "plus", "24", "h", "hier", "72", "3", "jours",
+        "vente", "demo", "accueil", "contacts", "contact", "et", "en"
+    }
+    for prospect in prospects:
+        champs_recherche = [
+            normaliser_texte_recherche(str(prospect.get(champ) or ""))
+            for champ in ("nom", "telephone")
+        ]
+        champs_recherche = [champ for champ in champs_recherche if champ]
+        recherche_directe = bool(recherche) and not (mots & mots_generiques) and any(
+            recherche in champ or champ in recherche for champ in champs_recherche
+        )
+        correspondance_mot = any(
+            mot not in mots_generiques
+            and len(mot) >= 2
+            and any(mot in champ or champ in mot for champ in champs_recherche)
+            for mot in mots
+        )
+        chiffres_recherche = "".join(re.findall(r"\d", recherche))
+        correspondance_telephone = False
+        if len(chiffres_recherche) >= 4:
+            correspondance_telephone = any(
+                chiffres_champ
+                and (
+                    chiffres_recherche in chiffres_champ
+                    or chiffres_champ in chiffres_recherche
+                )
+                for chiffres_champ in (
+                    "".join(re.findall(r"\d", champ))
+                    for champ in champs_recherche
+                )
+            )
+        if (recherche_directe or correspondance_mot or correspondance_telephone) and prospect_admissible(prospect):
+            return [prospect]
+
+    a_ecrit = re.search(r"\b(?:pas|plus)\s+ecrit\s+depuis\b", recherche) is not None
+    duree_72h = (
+        "72h" in recherche
+        or re.search(r"\b72\s+h\b", recherche) is not None
+        or "depuis 72" in recherche
+        or "3 jours" in recherche
+    )
+    duree_24h = (
+        "24h" in recherche
+        or re.search(r"\b24\s+h\b", recherche) is not None
+        or "depuis 24" in recherche
+        or "hier" in mots
+    )
+    inactif_72h = a_ecrit and duree_72h
+    inactif_24h = a_ecrit and duree_24h
+    recent_72h = "tous" in mots and duree_72h
+    recent_24h = "tous" in mots and duree_24h
+
+    etapes = {
+        etape for etape in ("vente", "demo", "accueil")
+        if etape in mots
+    }
+    if not (
+        "tous" in mots or inactif_72h or inactif_24h
+        or recent_72h or recent_24h or etapes
+    ):
+        return []
+
+    maintenant = datetime.now()
+    resultats = []
+    for prospect in prospects:
+        if not prospect_admissible(prospect):
+            continue
+        if etapes and prospect.get("etape") not in etapes:
+            continue
+
+        if inactif_72h or inactif_24h or recent_72h or recent_24h:
+            dernier_message = prospect.get("last_message")
+            if not isinstance(dernier_message, datetime):
+                continue
+            maintenant_prospect = (
+                datetime.now(dernier_message.tzinfo)
+                if dernier_message.tzinfo
+                else maintenant
+            )
+            age = maintenant_prospect - dernier_message
+            if inactif_72h and not age > timedelta(hours=72):
+                continue
+            if inactif_24h and not age > timedelta(hours=24):
+                continue
+            if recent_72h and not timedelta(0) <= age < timedelta(hours=72):
+                continue
+            if recent_24h and not timedelta(0) <= age < timedelta(hours=24):
+                continue
+        resultats.append(prospect)
+
+    return resultats
+
+def faire_relance_manuelle():
+    if prospects_collection is None:
+        return "Mongo n'est pas connecté, je ne peux pas relancer les clients."
+
+    maintenant = datetime.now()
+    relances_24h = 0
+    relances_72h = 0
+
+    for prospect in prospects_collection.find():
+        last_message = prospect.get("last_message")
+        if not last_message:
+            continue
+
+        heures_sans_message = (maintenant - last_message).total_seconds() / 3600
+        etape = prospect.get("etape", "accueil")
+        if etape not in ("demo", "vente"):
+            continue
+
+        nom = prospect.get("nom") or "client"
+        activite = prospect.get("activite") or "ton activité"
+
+        if 24 < heures_sans_message < 72 and not prospect.get("relance_24h", False):
+            envoyer_message_client(
+                prospect["telephone"],
+                f"Salut {nom}, c'est ton assistant, tu avais vu la démo pour ta boutique {activite}, tu veux qu'on avance ? Réponds OUI si tu veux."
+            )
+            prospects_collection.update_one(
+                {"_id": prospect["_id"]},
+                {"$set": {"relance_24h": True}}
+            )
+            relances_24h += 1
+        elif heures_sans_message > 72 and not prospect.get("relance_72h", False):
+            envoyer_message_client(
+                prospect["telephone"],
+                f"Salut {nom}, ça fait 3 jours, on en était à la création de ton bot pour {activite}. On lance ? C'est le bon moment."
+            )
+            prospects_collection.update_one(
+                {"_id": prospect["_id"]},
+                {"$set": {"relance_72h": True}}
+            )
+            relances_72h += 1
+
+    return f"J'ai relancé {relances_24h} clients en 24h et {relances_72h} clients en 72h"
 
 def envoyer_boutons_verts(numero_client, texte, boutons):
      url = f"https://graph.facebook.com/v21.0/{PHONE_NUMBER_ID}/messages"
@@ -218,11 +442,29 @@ def traiter_message(data):
                 texte = msg.get("interactive", {}).get("button_reply", {}).get("title", "")
                 if texte:
                     print(f"Bouton cliqué : {texte}")
+            media_type = msg.get("media_type")
+            media_url = msg.get("media_url")
+            media_object = None
+            if not media_type:
+                for type_media in ("image", "video"):
+                    if msg.get(type_media):
+                        media_type = type_media
+                        media_object = msg[type_media]
+                        break
+            if media_type:
+                media_type = str(media_type).lower().split("/", 1)[0]
+                media_object = media_object or msg.get(media_type)
+                if isinstance(media_object, dict):
+                    media_url = media_url or media_object.get("media_url") or media_object.get("url") or media_object.get("link")
+                    if not texte:
+                        texte = media_object.get("caption", "")
+                if not texte:
+                    texte = msg.get("caption", "")
             print(f"TEXTE RECU: {texte} | NUMERO: {numero_client}")
             prospect = get_prospect(numero_client)
             if prospect is None:
                 prospect = {
-                    "phone": numero_client,
+                    "telephone": numero_client,
                     "etape": "accueil",
                     "nom": "",
                     "activite": "",
@@ -230,6 +472,18 @@ def traiter_message(data):
                     "quartier": "",
                     "historique": []
                 }
+            if prospects_collection is not None and not numero_client.replace("+", "").replace(" ", "").endswith("84921279"):
+                if not prospect.get("nom"):
+                    if prospect.get("etape") != "demande_nom":
+                        prospects_collection.update_one({"telephone": numero_client}, {"$set": {"etape": "demande_nom"}})
+                        envoyer_message_client(numero_client, "Salut ! 😊 Bienvenue, c'est quoi ton nom ?")
+                        return "OK"
+                    else:
+                        nom = texte.strip().replace("je m'appelle", "").replace("Je m'appelle", "").strip().title()
+                        if nom and len(nom) < 30 and nom.lower() not in ["menu", "salut", "bonjour", "oui", "non"]:
+                            prospects_collection.update_one({"telephone": numero_client}, {"$set": {"nom": nom, "etape": "accueil"}})
+                            envoyer_message_client(numero_client, f"Merci {nom} ! 😊 Tape MENU pour voir nos produits")
+                            return "OK"
             etape = prospect.get("etape", "accueil")
             # --- PARTIE 1 : C'EST LE BOSS OU UN PATRON ? ---
             numero_nettoye = numero_client.replace("+", "").replace(" ", "")
@@ -243,6 +497,102 @@ def traiter_message(data):
                 # --- PARTIE 3 : COMMANDES DU BOSS ---
                 texte_bas = texte.lower()
                 reponse_boss = ""
+
+                if texte_bas.strip() == "liste clients":
+                    try:
+                        if prospects_collection is None:
+                            reponse_boss = "Boss, Mongo n'est pas connecté."
+                        else:
+                            clients_connus = []
+                            for prospect_connu in prospects_collection.find():
+                                nom_connu = str(prospect_connu.get("nom") or "").strip()
+                                telephone_connu = str(prospect_connu.get("telephone") or "").strip()
+                                if nom_connu or telephone_connu:
+                                    etape_connue = prospect_connu.get("etape") or "inconnue"
+                                    numero_ligne = len(clients_connus) + 1
+                                    if nom_connu:
+                                        identite = f"{nom_connu} - {telephone_connu}" if telephone_connu else nom_connu
+                                        ligne_client = f"{numero_ligne}. {identite} - {etape_connue}"
+                                    else:
+                                        ligne_client = f"{numero_ligne}. {telephone_connu}"
+                                    clients_connus.append(ligne_client)
+                            reponse_boss = (
+                                ", ".join(clients_connus)
+                                if clients_connus
+                                else "Je ne connais encore aucun client avec un nom."
+                            )
+                    except Exception as e:
+                        reponse_boss = f"Boss, erreur liste clients : {e}"
+                    envoyer_message_client(numero_client, reponse_boss)
+                    return "OK"
+
+                commande_envoie = extraire_commande_envoie(texte)
+                if commande_envoie is not None:
+                    destinataire, message = commande_envoie
+                    if not destinataire or not message:
+                        envoyer_message_client(
+                            numero_client,
+                            "Indique le destinataire et le message après « : » ou « que »."
+                        )
+                        return "OK"
+                    if media_type in ("image", "video") and not media_url:
+                        envoyer_message_client(
+                            numero_client,
+                            "Je n'ai pas trouvé le lien de la photo ou de la vidéo à transférer."
+                        )
+                        return "OK"
+                    try:
+                        destinataires = trouver_destinataires_boss(destinataire)
+                    except Exception as e:
+                        print(f"Erreur recherche destinataires Boss: {e}")
+                        envoyer_message_client(numero_client, "Je n'ai pas pu consulter les prospects.")
+                        return "OK"
+
+                    if not destinataires:
+                        reponse_boss = "Je n'ai trouvé personne qui correspond à ta demande"
+                    else:
+                        envoyes = []
+                        echecs = 0
+                        for client in destinataires:
+                            nom_client = client.get("nom") or "client"
+                            contenu = (
+                                message if media_type in ("image", "video")
+                                else f"Salut {nom_client},\n{message}"
+                            )
+                            try:
+                                resultat = envoyer_message_client(
+                                    client["telephone"],
+                                    contenu,
+                                    media_url=media_url if media_type in ("image", "video") else None,
+                                    media_type=media_type if media_type in ("image", "video") else None
+                                )
+                            except requests.RequestException as e:
+                                print(f"Erreur envoi commande Boss à {client.get('telephone')}: {e}")
+                                echecs += 1
+                                continue
+                            if resultat is not None and 200 <= resultat.status_code < 300:
+                                envoyes.append(client)
+                            else:
+                                echecs += 1
+
+                        if len(envoyes) == 1 and envoyes[0].get("nom"):
+                            reponse_boss = f"C'est fait, j'ai envoyé à {envoyes[0]['nom']}"
+                        elif envoyes:
+                            nombre = len(envoyes)
+                            libelle = "client" if nombre == 1 else "clients"
+                            reponse_boss = f"C'est fait, j'ai envoyé à {nombre} {libelle}"
+                        else:
+                            reponse_boss = "L'envoi a échoué pour tous les destinataires."
+                        if echecs and envoyes:
+                            reponse_boss += f" Échec pour {echecs} destinataire(s)."
+
+                    envoyer_message_client(numero_client, reponse_boss)
+                    return "OK"
+
+                if texte_bas == "relance":
+                    reponse_boss = faire_relance_manuelle()
+                    envoyer_message_client(numero_client, reponse_boss)
+                    return "OK"
 
                 # Commande 1 : Combien de personnes aujourd'hui ?
                 if "combien" in texte_bas and ("personne" in texte_bas or "contact" in texte_bas or "patron" in texte_bas):
@@ -269,8 +619,8 @@ def traiter_message(data):
                                 reponse_boss = "👑 Boss, les 10 derniers patrons :\n\n"
                                 for p in derniers:
                                     nom = p.get("nom", "Sans nom")
-                                    phone = p.get("phone", "Sans numéro")
-                                    reponse_boss += f"- {nom} : {phone}\n"
+                                    telephone = p.get("telephone", "Sans numéro")
+                                    reponse_boss += f"- {nom} : {telephone}\n"
                         else:
                             reponse_boss = "👑 Boss, Mongo n'est pas connecté."
                     except Exception as e:
@@ -289,10 +639,10 @@ def traiter_message(data):
                                 reponse_boss = "Boss, voici quoi de neuf :\n\n"
                                 for p in derniers:
                                     nom = p.get("nom", "Sans nom")
-                                    phone = p.get("phone", "Sans numéro")
+                                    telephone = p.get("telephone", "Sans numéro")
                                     hist = p.get("historique", [])
                                     dernier_msg = hist[-1] if hist else "Pas de message"
-                                    reponse_boss += f"- {nom} ({phone}) a dit : {dernier_msg}\n"
+                                    reponse_boss += f"- {nom} ({telephone}) a dit : {dernier_msg}\n"
                         envoyer_message_client(numero_client, reponse_boss)
                         return "OK", 200
                     except Exception as e:
@@ -325,7 +675,9 @@ Règles pour le BOSS :
                 envoyer_message_client(numero_client, reponse_boss)
                 return jsonify({"status": "ok"})
             # --- MEMOIRE LONGUE AVEC MONGO ---
-            prospect = get_prospect(numero_client)
+            prospect_enregistre = get_prospect(numero_client)
+            if prospect_enregistre is not None:
+                prospect = prospect_enregistre
             if prospect and "historique" in prospect:
                 historique = prospect["historique"][-10:]
             else:
@@ -507,7 +859,15 @@ RAPPEL FINAL : Utilise l'historique, 1 seule question, ne recommence jamais une 
             # # --- SAUVEGARDE DANS MONGO ---
             historique.append(f"Cliente: {texte}")
             historique.append(f"Bot: {texte_simple if 'boutons' in reponse.lower() else reponse}")
-            save_prospect(numero_client, {"historique": historique[-20:]})
+            donnees_prospect = {"historique": historique[-20:]}
+            nom_detecte = re.search(
+                r"\b(?:je\s+m['’]appelle|moi\s*,?\s*c['’]est)\s+([^\W\d_]+(?:[-'][^\W\d_]+)*)",
+                texte,
+                flags=re.IGNORECASE
+            )
+            if nom_detecte:
+                donnees_prospect["nom"] = nom_detecte.group(1)
+            save_prospect(numero_client, donnees_prospect)
     except Exception as e:
         print(f"Erreur: {e}")
         return
