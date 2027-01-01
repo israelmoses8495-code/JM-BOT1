@@ -490,7 +490,7 @@ def traiter_message(data):
             numero_client = msg["from"]
             message_id_client = msg.get("id")
             montrer_typing(message_id_client)
-            time.sleep(2)
+            # On ne met PAS de time.sleep, sinon WhatsApp coupe avant la réponse de Gemini
             message_id = msg.get("id")
             marquer_lu(message_id)
             historique = []
@@ -994,7 +994,11 @@ RAPPEL FINAL : Utilise l'historique, 1 seule question, ne recommence jamais une 
                 donnees_prospect["nom"] = nom_detecte.group(1)
             save_prospect(numero_client, donnees_prospect)
     except Exception as e:
-        print(f"Erreur: {e}")
+        print(f"ERREUR traiter_message: {e}")
+        try:
+            envoyer_message_client(numero_client, "Salut ! Désolé, petit bug, tu peux renvoyer ton message ?")
+        except:
+            pass
         return
 
 if __name__ == "__main__":
