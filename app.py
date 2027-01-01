@@ -5,6 +5,7 @@ load_dotenv()
 from flask import Flask, request, jsonify
 import requests
 import threading
+import time
 import re
 import unicodedata
 import google.generativeai as genai
@@ -205,8 +206,8 @@ def marquer_lu(message_id):
     except Exception as e:
         print(f"Erreur vu bleu: {e}")
 
-def montrer_en_train_decrire(numero_client):
-    # Montre "en train d'écrire..." sur WhatsApp
+def montrer_en_train_decrire(numero_client, stop_event):
+    # Renvoie "en train d'écrire" toutes les 4 secondes, tant que Gemini réfléchit
     url = f"https://graph.facebook.com/v21.0/{PHONE_NUMBER_ID}/messages"
     headers = {"Authorization": f"Bearer {WHATSAPP_TOKEN}", "Content-Type": "application/json"}
     payload = {
@@ -216,11 +217,13 @@ def montrer_en_train_decrire(numero_client):
         "type": "typing_indicator",
         "typing_indicator": {"type": "text"}
     }
-    try:
-        requests.post(url, headers=headers, json=payload)
-        print("En train d'écrire affiché")
-    except Exception as e:
-        print(f"Erreur typing: {e}")
+    while not stop_event.is_set():
+        try:
+            requests.post(url, headers=headers, json=payload)
+            print("Typing renvoyé")
+        except Exception as e:
+            print(f"Erreur typing: {e}")
+        stop_event.wait(4)
 
 def envoyer_message_client(numero_client, texte, media_url=None, media_type=None):
     url = f"https://graph.facebook.com/v21.0/{PHONE_NUMBER_ID}/messages"
@@ -469,7 +472,6 @@ def traiter_message(data):
             numero_client = msg["from"]
             message_id = msg.get("id")
             marquer_lu(message_id)
-            montrer_en_train_decrire(numero_client)
             historique = []
             reponse = ""
             # --- LIRE AUSSI LES CLICS SUR LES BOUTONS VERTS ---
@@ -881,6 +883,26 @@ RAPPEL FINAL : Utilise l'historique, 1 seule question, ne recommence jamais une 
                 # On regarde où en est le client
                 etape = prospect.get("etape", "accueil")
 
+                texte_bas_route = texte.lower()
+                # Si le client demande un produit, même s'il est en accueil ou en vente, on bascule en DEMO
+                mots_produit = ["poulet", "foutou", "attiéké", "attieke", "riz", "spaghetti", "sauce", "thiéboudienne", "thieboudienne", "chemise", "villa", "appartement", "terrain", "montre", "je veux", "photo", "prix du plat", "menu"]
+                # Si le client veut son propre bot, on bascule en VENTE
+                mots_vente = ["mon bot", "mon propre bot", "je veux avancer", "je veux mon assistant", "combien coûte un assistant", "combien coute", "parlons-en", "parlons en", "je veux lancer"]
+                # Si le client dit bonjour ou demande la démo, on reste en ACCUEIL / DEMO
+                if any(mot in texte_bas_route for mot in mots_vente):
+                    etape = "vente"
+                    prospect["etape"] = "vente"
+                elif any(mot in texte_bas_route for mot in mots_produit):
+                    etape = "demo"
+                    prospect["etape"] = "demo"
+                elif "oui, commençons" in texte_bas_route or "oui commençons" in texte_bas_route or "commençons" in texte_bas_route:
+                    etape = "demo"
+                    prospect["etape"] = "demo"
+
+                if prospects_collection is not None and prospect.get("etape") in ["demo", "vente"]:
+                    prospects_collection.update_one({"telephone": numero_client}, {"$set": {"etape": prospect["etape"]}})
+                print(f"ROUTEUR: texte='{texte}' -> etape choisie={etape}")
+
                 # On choisit le bon prompt, mais on garde TOUJOURS le Global avec
                 if etape == "demo":
                     prompt_choisi = PROMPT_DEMO
@@ -893,7 +915,11 @@ RAPPEL FINAL : Utilise l'historique, 1 seule question, ne recommence jamais une 
                 # Le GLOBAL + le bon prompt du moment
                 prompt_final = prompt_choisi + f"\n\nHISTORIQUE : {historique}\nMESSAGE DU CLIENT : {texte}"
 
+                stop_typing = threading.Event()
+                thread_typing = threading.Thread(target=montrer_en_train_decrire, args=(numero_client, stop_typing))
+                thread_typing.start()
                 reponse = generer_avec_rotation(prompt_final).strip()
+                stop_typing.set()
             except Exception as e:
                 print(f"Erreur Gemini: {e}")
                 reponse = "Désolé, petit souci, tu peux répéter ?"
