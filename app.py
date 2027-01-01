@@ -225,6 +225,24 @@ def montrer_en_train_decrire(numero_client, stop_event):
             print(f"Erreur typing: {e}")
         stop_event.wait(4)
 
+def montrer_typing(message_id_client):
+    try:
+        requests.post(
+            f"https://graph.facebook.com/v21.0/{PHONE_NUMBER_ID}/messages",
+            headers={
+                "Authorization": f"Bearer {WHATSAPP_TOKEN}",
+                "Content-Type": "application/json"
+            },
+            json={
+                "messaging_product": "whatsapp",
+                "status": "read",
+                "message_id": message_id_client,
+                "typing_indicator": {"type": "text"}
+            }
+        )
+    except:
+        pass
+
 def envoyer_message_client(numero_client, texte, media_url=None, media_type=None):
     url = f"https://graph.facebook.com/v21.0/{PHONE_NUMBER_ID}/messages"
     headers = {
@@ -470,6 +488,9 @@ def traiter_message(data):
         if "messages" in entry:
             msg = entry["messages"][0]    
             numero_client = msg["from"]
+            message_id_client = msg.get("id")
+            montrer_typing(message_id_client)
+            time.sleep(2)
             message_id = msg.get("id")
             marquer_lu(message_id)
             historique = []
@@ -915,11 +936,7 @@ RAPPEL FINAL : Utilise l'historique, 1 seule question, ne recommence jamais une 
                 # Le GLOBAL + le bon prompt du moment
                 prompt_final = prompt_choisi + f"\n\nHISTORIQUE : {historique}\nMESSAGE DU CLIENT : {texte}"
 
-                stop_typing = threading.Event()
-                thread_typing = threading.Thread(target=montrer_en_train_decrire, args=(numero_client, stop_typing))
-                thread_typing.start()
                 reponse = generer_avec_rotation(prompt_final).strip()
-                stop_typing.set()
             except Exception as e:
                 print(f"Erreur Gemini: {e}")
                 reponse = "Désolé, petit souci, tu peux répéter ?"
@@ -933,6 +950,12 @@ RAPPEL FINAL : Utilise l'historique, 1 seule question, ne recommence jamais une 
 
             if code:
                 envoyer_produit(numero_client, code)
+                # On a déjà envoyé photo + texte dans envoyer_produit, on n'envoie PAS le texte une 2ème fois
+                # On sauvegarde l'historique et on s'arrête ici
+                historique.append(f"Cliente: {texte}")
+                historique.append(f"Bot: {reponse}")
+                save_prospect(numero_client, {"historique": historique[-20:], "etape": prospect.get("etape", etape)})
+                return "OK"
 
             if "boutons" in reponse.lower():
                 # On coupe en 2, peu importe Majuscule, :, **, espace
