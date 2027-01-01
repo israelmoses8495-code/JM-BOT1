@@ -188,6 +188,40 @@ def save_prospect(telephone, data):
         print(f"Erreur save prospect: {e}")
         return False
 
+def marquer_lu(message_id):
+    # Met le Vu bleu sur le message du client
+    if not message_id:
+        return
+    url = f"https://graph.facebook.com/v21.0/{PHONE_NUMBER_ID}/messages"
+    headers = {"Authorization": f"Bearer {WHATSAPP_TOKEN}", "Content-Type": "application/json"}
+    payload = {
+        "messaging_product": "whatsapp",
+        "status": "read",
+        "message_id": message_id
+    }
+    try:
+        requests.post(url, headers=headers, json=payload)
+        print("Vu bleu envoyé")
+    except Exception as e:
+        print(f"Erreur vu bleu: {e}")
+
+def montrer_en_train_decrire(numero_client):
+    # Montre "en train d'écrire..." sur WhatsApp
+    url = f"https://graph.facebook.com/v21.0/{PHONE_NUMBER_ID}/messages"
+    headers = {"Authorization": f"Bearer {WHATSAPP_TOKEN}", "Content-Type": "application/json"}
+    payload = {
+        "messaging_product": "whatsapp",
+        "recipient_type": "individual",
+        "to": numero_client,
+        "type": "typing_indicator",
+        "typing_indicator": {"type": "text"}
+    }
+    try:
+        requests.post(url, headers=headers, json=payload)
+        print("En train d'écrire affiché")
+    except Exception as e:
+        print(f"Erreur typing: {e}")
+
 def envoyer_message_client(numero_client, texte, media_url=None, media_type=None):
     url = f"https://graph.facebook.com/v21.0/{PHONE_NUMBER_ID}/messages"
     headers = {
@@ -433,6 +467,9 @@ def traiter_message(data):
         if "messages" in entry:
             msg = entry["messages"][0]    
             numero_client = msg["from"]
+            message_id = msg.get("id")
+            marquer_lu(message_id)
+            montrer_en_train_decrire(numero_client)
             historique = []
             reponse = ""
             # --- LIRE AUSSI LES CLICS SUR LES BOUTONS VERTS ---
@@ -763,11 +800,13 @@ CATALOGUE VRAI JM RESTAURANT :
 REGLE OBLIGATOIRE :
 Quand le client demande un plat, tu réponds avec son nom + son prix EXACT de la liste, et tu mets à la toute fin, sur une ligne seule :
 [ENVOYER_PRODUIT: R00X]
+Tu n'as PAS le droit de dire "voici la photo" sans mettre le marqueur à la fin.
+Tu n'envoies JAMAIS un emoji photo à la place d'une vraie photo.
+Si tu ne mets pas le marqueur, la photo ne partira PAS.
 Tu remplaces R00X par le VRAI code du plat demandé.
 Exemple : Client dit "Je veux Poulet braisé" -> Tu réponds "Poulet braisé 3500 FCFA..." + à la fin [ENVOYER_PRODUIT: R001]
 Tu ne montres JAMAIS le code au client dans le texte, seulement dans le marqueur à la fin.
 
-Juste AVANT cette ligne, colle ce bloc :
 
 ETAPE 2C - JM IMMOBILIER :
 Tu es l'assistant de JM Immobilier. Tu utilises SEULEMENT ce catalogue, tu n'inventes JAMAIS un autre bien, un autre prix, un autre code.
@@ -780,6 +819,9 @@ REGLE OBLIGATOIRE :
 Demande progressivement : 1. Location ou achat ? 2. Quel quartier ? 3. Quel budget ?
 Quand le client demande un bien, tu réponds avec son nom + son prix EXACT de la liste, et tu mets à la toute fin, sur une ligne seule :
 [ENVOYER_PRODUIT: I00X]
+Tu n'as PAS le droit de dire "voici la photo" sans mettre le marqueur à la fin.
+Tu n'envoies JAMAIS un emoji photo à la place d'une vraie photo.
+Si tu ne mets pas le marqueur, la photo ne partira PAS.
 Tu remplaces I00X par le VRAI code du bien demandé.
 Exemple : Client dit "Je veux la Villa ACI" -> Tu réponds "Villa 3 chambres ACI 2000, 250000 FCFA / mois..." + à la fin [ENVOYER_PRODUIT: I001]
 Tu ne montres JAMAIS le code au client dans le texte, seulement dans le marqueur à la fin.
