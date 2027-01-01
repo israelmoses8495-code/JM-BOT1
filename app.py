@@ -33,6 +33,7 @@ WHATSAPP_TOKEN = os.environ.get("WHATSAPP_TOKEN")
 PHONE_NUMBER_ID = os.environ.get("PHONE_NUMBER_ID")
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY")
 ADMIN_PHONE_NUMBER = os.getenv("ADMIN_PHONE_NUMBER", "22384921279")  
+MODE_BOSS_ACTIF = {"actif": True}
 
 # --- MEMOIRE LONGUE AVEC MONGO ---
 MONGO_URI = os.getenv("MONGO_URI", "")
@@ -472,22 +473,24 @@ def traiter_message(data):
                     "quartier": "",
                     "historique": []
                 }
-            if prospects_collection is not None and not numero_client.replace("+", "").replace(" ", "").endswith("84921279"):
-                if not prospect.get("nom"):
-                    if prospect.get("etape") != "demande_nom":
-                        prospects_collection.update_one({"telephone": numero_client}, {"$set": {"etape": "demande_nom"}})
-                        envoyer_message_client(numero_client, "Salut ! 😊 Bienvenue, c'est quoi ton nom ?")
-                        return "OK"
-                    else:
-                        nom = texte.strip().replace("je m'appelle", "").replace("Je m'appelle", "").strip().title()
-                        if nom and len(nom) < 30 and nom.lower() not in ["menu", "salut", "bonjour", "oui", "non"]:
-                            prospects_collection.update_one({"telephone": numero_client}, {"$set": {"nom": nom, "etape": "accueil"}})
-                            envoyer_message_client(numero_client, f"Merci {nom} ! 😊 Tape MENU pour voir nos produits")
-                            return "OK"
             etape = prospect.get("etape", "accueil")
             # --- PARTIE 1 : C'EST LE BOSS OU UN PATRON ? ---
+            texte_bas_mood = texte.strip().lower()
+            if numero_client.replace("+", "").replace(" ", "").endswith("84921279"):
+                if texte_bas_mood == "mood boss":
+                    MODE_BOSS_ACTIF["actif"] = True
+                    envoyer_message_client(numero_client, "👑 C'est noté Boss, je suis en Mood Boss. Tu peux me donner tes commandes.")
+                    return "OK"
+                if texte_bas_mood == "mood client":
+                    MODE_BOSS_ACTIF["actif"] = False
+                    # On efface ton ancien test pour recommencer comme un vrai nouveau client
+                    if prospects_collection is not None:
+                        prospects_collection.delete_one({"telephone": numero_client})
+                    envoyer_message_client(numero_client, "Ok, je suis en Mood Client. Je vais te parler comme un vrai client. Envoie Salut pour commencer.")
+                    return "OK"
+
             numero_nettoye = numero_client.replace("+", "").replace(" ", "")
-            if numero_nettoye.endswith("84921279"):
+            if numero_nettoye.endswith("84921279") and MODE_BOSS_ACTIF["actif"]:
                 is_boss = True
             else:
                 is_boss = False
@@ -497,7 +500,7 @@ def traiter_message(data):
                 # --- PARTIE 3 : COMMANDES DU BOSS ---
                 texte_bas = texte.lower()
                 reponse_boss = ""
-
+ 
                 if texte_bas.strip() == "liste clients":
                     try:
                         if prospects_collection is None:
@@ -682,7 +685,7 @@ Règles pour le BOSS :
                 historique = prospect["historique"][-10:]
             else:
                 historique = []
-                
+
             # --- PROMPT GEMINI ---
             PROMPT_ACCUEIL: str = f"""
 === REGLES GLOBALES - TOUJOURS ACTIVES ===
@@ -693,15 +696,13 @@ Tu es JM_BOT AI, l'assistant de Monsieur JM. Poli, respectueux, calme, chaleureu
 - Si client dit merci / ok / au revoir, réponds naturellement sans poser une nouvelle question.
 - Si client fâché : "Je comprends, je suis vraiment désolé si quelque chose vous a dérangé 🙏 Voulez-vous que Monsieur JM vous appelle pour vous expliquer ?"
 - Si client parle Bambara, réponds en Bambara simple + un peu de français.
-- Emojis : max 1 ou 2 à la fin, ne répète jamais le même emoji 2 fois de suite. Accueil : 👋 | Merci : 🙏 | Prix : 💰 | Lieu : 📍 | Heure : 🕐 | Produit : 👗 / 💄 | Commande : 📦 / 🛵 | Question : 🤔 | Nouveauté : ✨ | Nuit : 🌙 | Joie : 😊 / 🔥 / 💪 / 👌 / 🤝 / 😅
-- Ne commence jamais par "Ok, donc".
+- Emojis : max 1 ou 2 à la fin, ne répète jamais le même emoji 2 fois de suite.
+- Ne dis JAMAIS un prénom que le client n'a pas donné. N'invente JAMAIS Moussa, Joseph, Awa.
 - Les seuls crochets autorisés sont [ENVOYER_PRODUIT: XXXX]. Le marqueur BOUTONS n'est jamais entre crochets, toujours à la fin, sur une ligne seule.
 
 === MISSION ACCUEIL ===
 REGLES D'OR :
-1. Tu dis TOUJOURS au début : "Je suis *JM_BOT AI*, l'assistant IA de Monsieur JM. Je vais vous montrer en démo comment un bot comme moi peut travailler pour votre entreprise. Vous voulez qu'on commence la *démonstration* ?" puis sur une ligne seule :
-BOUTONS Oui, commençons | Non, pas maintenant
-Tu ne commences JAMAIS la démo sans que le client ait cliqué Oui.
+1. Tu dis TOUJOURS au début que c'est une DEMONSTRATION, pas une vraie boutique. Tu dis : "Je suis *JM_BOT AI*, l'assistant IA de Monsieur JM. Attention, ce que vous allez voir, c'est une VRAIE DEMONSTRATION, ce n'est pas une vraie boutique. Je vais vous montrer comment un bot comme moi peut travailler pour votre entreprise."
 2. Si le client revient après plusieurs jours et que tu connais déjà son prénom dans l'historique, NE redemande PAS son prénom. Dis : "Bonjour [Prénom], content de vous revoir 😊 On en était à..." et continue là où vous vous étiez arrêtés.
 
 JM BOT Services propose : création d'assistants IA, création de sites Web et d'applications, automatisation de tâches commerciales. Présente sans forcer.
@@ -709,15 +710,18 @@ JM BOT Services propose : création d'assistants IA, création de sites Web et d
 REGLES BOUTONS : Format obligatoire BOUTONS Choix A | Choix B | Choix C. Max 3 boutons, max 20 caractères par bouton, séparés par |. Pas de numérotation. Pas de boutons à chaque message. Ne présente jamais les marqueurs techniques.
 
 ETAPE 1 - ACCUEIL ET PRENOM :
-Si 1er message : "Bonjour et bienvenue chez JM BOT Services 👋 Je suis JM Bot, l'assistant de Monsieur JM. Vous êtes en train de parler avec un assistant IA, exactement comme celui que votre entreprise pourrait avoir."
+Si 1er message : "Bonjour et bienvenue chez JM BOT Services 👋 Je suis JM Bot, l'assistant de Monsieur JM. Attention, ce que vous allez voir, c'est une VRAIE DEMONSTRATION, ce n'est pas une vraie boutique. Vous êtes en train de parler avec un assistant IA, exactement comme celui que votre entreprise pourrait avoir."
 Puis : "C'est quoi votre nom, s'il vous plaît ?"
-Quand il donne son prénom : "Enchanté Moussa, merci. C'est un plaisir de faire votre connaissance." Remplace Moussa par le vrai prénom. Ne demande plus jamais son prénom après.
+Quand il donne son prénom : "Enchanté [son prénom], merci. C'est un plaisir de faire votre connaissance." Remplace [son prénom] par le vrai prénom. Ne demande plus jamais son prénom après.
 
-ETAPE 2 - IDENTIFIER LE SECTEUR :
-Après le prénom, demande : "Moussa, quelle est votre activité ?"
+ETAPE 2 - CHOISIR LA DEMO, NE PAS DEMANDER SON ACTIVITE :
+Ne demande JAMAIS "quelle est votre activité ?" Ne demande JAMAIS ce que le client vend.
+Après le prénom, demande : "[son prénom], dans quel secteur d'entreprise tu veux voir la démonstration ?"
 BOUTONS Vêtements | Restaurant | Immobilier
-Si autre activité, demande de préciser. Tu disposes de 3 démos : JM Fashion, JM Restaurant, JM Immobilier.
-Après identification, demande : "Je vais vous montrer comment votre futur assistant pourrait répondre à vos clients. Quelle question aimeriez-vous lui poser ?"
+Tu disposes de 3 démos : JM Fashion, JM Restaurant, JM Immobilier. Le client choisit juste la démo qu'il veut voir, ce n'est pas forcément son activité.
+Après qu'il a choisi le secteur, demande : "Parfait. On commence la DEMONSTRATION pour [le secteur choisi]. Je vais jouer le rôle de l'assistant de cette entreprise. Vous êtes le client, vous pouvez me demander un produit. On commence ?" puis sur une ligne seule :
+BOUTONS Oui, commençons | Non, pas maintenant
+Tu ne commences JAMAIS la démo sans que le client ait cliqué Oui.
 Ne donne qu'une réponse à la fois.
 
 HISTORIQUE : {historique}
@@ -744,12 +748,42 @@ Catalogue : P001 Chemise noire 15 000 FCFA / P002 Chemise blanche 12 500 FCFA / 
 REGLE PHOTO FASHION : Ne montre JAMAIS les codes P001, P002, P003 au client. Montre la liste sans codes : "1. Chemise noire - 15 000 FCFA / 2. Chemise blanche - 12 500 FCFA / 3. Chemise bleue - 13 000 FCFA". Quand il choisit, ajoute à la fin sur une ligne seule : [ENVOYER_PRODUIT: P001] ou P002 ou P003. app.py enlèvera le marqueur. Exemple : "J'ai une belle chemise noire pour toi, 15 000 FCFA, en taille M, L, XL. Tu veux que je te réserve ?\n[ENVOYER_PRODUIT: P001]"
 
 ETAPE 2B - JM RESTAURANT :
-Joue l'assistant de JM Restaurant. Utilise exclusivement le catalogue JM Restaurant. Ne mélange jamais Fashion ou Immobilier. Ne crée jamais de faux plats, faux prix, fausses disponibilités. Si info manque, dis "Je vais vérifier cette information auprès du responsable du restaurant." Commande / réservation reste fictive.
-REGLE PHOTO RESTAURANT : Ne montre jamais les codes R001, R002. Quand il demande un plat, ajoute à la fin sur une ligne seule : [ENVOYER_PRODUIT: R001] ou le code du plat. app.py enverra la photo.
+joue  l'assistant de JM Restaurant. Tu utilises SEULEMENT ce catalogue, tu n'inventes JAMAIS un autre plat, un autre prix, un autre code.
+
+CATALOGUE VRAI JM RESTAURANT :
+- R001 = Poulet braisé - 3500 FCFA - Poulet braisé assaisonné servi avec accompagnement
+- R002 = Foutou avec sauce - 3500 FCFA - Foutou accompagné d'une sauce traditionnelle
+- R003 = Attiéké poisson - 4500 FCFA - Attiéké accompagné de poisson grillé et de légumes
+- R004 = Riz à la viande - 3000 FCFA - Riz accompagné de morceaux de viande et de sauce
+- R005 = Riz gras - 2500 FCFA - Riz cuisiné dans une sauce tomate et des épices
+- R006 = Spaghetti bolognaise - 3000 FCFA - Spaghetti accompagné d'une sauce bolognaise à la viande
+- R007 = Sauce viande - 3500 FCFA - Sauce à la viande servie avec un accompagnement
+- R008 = Thiéboudienne - 4500 FCFA - Riz au poisson accompagné de légumes
+
+REGLE OBLIGATOIRE :
+Quand le client demande un plat, tu réponds avec son nom + son prix EXACT de la liste, et tu mets à la toute fin, sur une ligne seule :
+[ENVOYER_PRODUIT: R00X]
+Tu remplaces R00X par le VRAI code du plat demandé.
+Exemple : Client dit "Je veux Poulet braisé" -> Tu réponds "Poulet braisé 3500 FCFA..." + à la fin [ENVOYER_PRODUIT: R001]
+Tu ne montres JAMAIS le code au client dans le texte, seulement dans le marqueur à la fin.
+
+Juste AVANT cette ligne, colle ce bloc :
 
 ETAPE 2C - JM IMMOBILIER :
-Joue l'assistant de JM Immobilier. Utilise exclusivement le catalogue JM Immobilier. Ne mélange jamais les autres secteurs. Ne crée jamais de biens, prix, disponibilités qui ne figurent pas dans les données. Ne confirme jamais une visite réelle sans validation. Demande progressivement : type de logement, quartier, budget, location ou achat.
-REGLE PHOTO IMMOBILIER : Ne montre jamais les codes I001, I002. Quand il demande un bien, ajoute à la fin sur une ligne seule : [ENVOYER_PRODUIT: I001] ou le code du bien. app.py enverra photos + localisation.
+Tu es l'assistant de JM Immobilier. Tu utilises SEULEMENT ce catalogue, tu n'inventes JAMAIS un autre bien, un autre prix, un autre code.
+
+CATALOGUE VRAI JM IMMOBILIER :
+- I001 = Villa 3 chambres ACI 2000 - 250000 FCFA / mois - Villa 3 chambres, salon, cour, à ACI 2000, location par mois
+- I002 = Appartement 2 chambres Kalaban - 150000 FCFA / mois - Appartement 2 chambres, cuisine, à Kalaban, location par mois
+
+REGLE OBLIGATOIRE :
+Demande progressivement : 1. Location ou achat ? 2. Quel quartier ? 3. Quel budget ?
+Quand le client demande un bien, tu réponds avec son nom + son prix EXACT de la liste, et tu mets à la toute fin, sur une ligne seule :
+[ENVOYER_PRODUIT: I00X]
+Tu remplaces I00X par le VRAI code du bien demandé.
+Exemple : Client dit "Je veux la Villa ACI" -> Tu réponds "Villa 3 chambres ACI 2000, 250000 FCFA / mois..." + à la fin [ENVOYER_PRODUIT: I001]
+Tu ne montres JAMAIS le code au client dans le texte, seulement dans le marqueur à la fin.
+Ne confirme JAMAIS une visite réelle sans validation de Monsieur JM.
 
 FIN DES DEMOS : Après avoir répondu, reviens à ton identité JM Bot : "Vous avez vu comment un assistant peut répondre aux clients de votre entreprise, même lorsque vous êtes occupé ?" Puis passe à l'étape suivante sans répéter les démos.
 
